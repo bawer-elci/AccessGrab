@@ -632,6 +632,17 @@ fun LibraryScreen(
                     val newBoost = InAppPlayerManager.cycleVolumeBoost()
                     feedbackMessage = "Ses gücü: %$newBoost"
                 },
+                onToggleFullscreen = {
+                    val nowFs = InAppPlayerManager.toggleFullscreen()
+                    feedbackMessage = if (nowFs) "Tam ekrana geçildi" else "Tam ekrandan çıkıldı"
+                },
+                onSkipAutoNextNow = {
+                    InAppPlayerManager.skipAutoNextNow()
+                },
+                onCancelAutoNext = {
+                    InAppPlayerManager.cancelAutoNextCountdown()
+                    feedbackMessage = "Otomatik sonraki medyaya geçiş iptal edildi"
+                },
                 onClip30SecRingtone = {
                     val currentFile = playerState.currentFile
                     if (currentFile != null) {

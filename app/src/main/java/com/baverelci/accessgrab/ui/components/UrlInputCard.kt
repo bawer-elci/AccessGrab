@@ -48,6 +48,7 @@ fun UrlInputCard(
     onClearInput: () -> Unit,
     onFetchMedia: () -> Unit,
     onPasteAndFetch: ((String) -> Unit)? = null,
+    onStartMusicAssistant: (() -> Unit)? = null,
     isLoading: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -167,8 +168,17 @@ fun UrlInputCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics {
-                    this.contentDescription = "Medya arama veya bağlantı giriş kutusu. ${if (urlInput.isEmpty()) "Şu an boş. Şarkı, video adı yazabilir veya link yapıştırabilirsiniz." else "İçerik: $urlInput"}"
+                    this.contentDescription = "Medya arama veya bağlantı giriş kutusu. ${if (urlInput.isEmpty()) "Şu an boş. Şarkı, video adı yazabilir veya 12 platformdan link yapıştırabilirsiniz." else "İçerik: $urlInput"}"
                     val actions = mutableListOf<CustomAccessibilityAction>()
+                    if (onStartMusicAssistant != null) {
+                        actions.add(
+                            CustomAccessibilityAction("Çalan Şarkıyı Bul (Müzik Asistanı)") {
+                                hideKeyboard()
+                                onStartMusicAssistant()
+                                true
+                            }
+                        )
+                    }
                     actions.add(
                         CustomAccessibilityAction("Sesle Ara (Mikrofon)") {
                             startVoiceSearch()

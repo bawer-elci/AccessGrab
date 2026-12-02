@@ -323,11 +323,17 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 val platforms = listOf(
-                    "Instagram: Reels, Gönderi ve Hikayeler",
+                    "YouTube & Shorts: HD Video, Oynatma Listesi ve Podcast MP3",
+                    "Instagram: Hikayeler (Stories), Öne Çıkanlar, Reels ve Gönderiler",
                     "TikTok: Filigransız (Logosuz) HD Video ve MP3 Ses",
-                    "YouTube & Shorts: Yüksek Kalite Video ve Podcast MP3",
-                    "X (Twitter): Videolar ve Hareketli GIF'ler",
-                    "Facebook: Herkese Açık Video ve Reels Paylaşımları"
+                    "X (Twitter): HD Videolar, GIF'ler ve Kısa Linkler (t.co)",
+                    "Facebook: Herkese Açık Video ve Reels Paylaşımları",
+                    "SoundCloud: Müzikler, DJ Setleri ve Ses Kayıtları",
+                    "Pinterest: Video Pinleri ve Kısa Bağlantılar (pin.it)",
+                    "Reddit: Sesli HD Reddit Videoları (redd.it / v.redd.it)",
+                    "Threads: Meta Threads Video Paylaşımları",
+                    "Dailymotion & Vimeo: Yüksek Çözünürlüklü Videolar",
+                    "Twitch: Yayın Klipleri (Clips)"
                 )
 
                 platforms.forEach { item ->

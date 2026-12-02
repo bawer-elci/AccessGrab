@@ -58,6 +58,14 @@ class PreferencesManager(context: Context) {
     private val _isHighContrastLargeText = MutableStateFlow(prefs.getBoolean(KEY_HIGH_CONTRAST_LARGE, false))
     val isHighContrastLargeText: StateFlow<Boolean> = _isHighContrastLargeText.asStateFlow()
 
+    // Video Bittiğinde 5 Saniyede Sıradaki Videoya Otomatik Geçiş (Varsayılan: Açık)
+    private val _isAutoNextEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_NEXT_VIDEO, true))
+    val isAutoNextEnabled: StateFlow<Boolean> = _isAutoNextEnabled.asStateFlow()
+
+    // Videoları Varsayılan Olarak HD (720p) Kalitede Aç (Varsayılan: Açık)
+    private val _isHdPreviewEnabled = MutableStateFlow(prefs.getBoolean(KEY_HD_PREVIEW, true))
+    val isHdPreviewEnabled: StateFlow<Boolean> = _isHdPreviewEnabled.asStateFlow()
+
     // #71 — İndirme ve İzleme Geçmişim Listesi
     private val _historyItems = MutableStateFlow(loadHistoryFromPrefs())
     val historyItems: StateFlow<List<HistoryEntry>> = _historyItems.asStateFlow()
@@ -157,6 +165,16 @@ class PreferencesManager(context: Context) {
     fun setHighContrastLargeText(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_HIGH_CONTRAST_LARGE, enabled).apply()
         _isHighContrastLargeText.value = enabled
+    }
+
+    fun setAutoNextEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_NEXT_VIDEO, enabled).apply()
+        _isAutoNextEnabled.value = enabled
+    }
+
+    fun setHdPreviewEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HD_PREVIEW, enabled).apply()
+        _isHdPreviewEnabled.value = enabled
     }
 
     fun getLastDismissedAnnouncementId(): String {
@@ -273,5 +291,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_DISMISSED_ANNOUNCEMENT_ID = "pref_dismissed_announcement_id"
         private const val KEY_NOTIFIED_ANNOUNCEMENT_ID = "pref_notified_announcement_id"
         private const val KEY_WATCH_DOWNLOAD_HISTORY = "pref_watch_download_history"
+        private const val KEY_AUTO_NEXT_VIDEO = "pref_auto_next_video"
+        private const val KEY_HD_PREVIEW = "pref_hd_preview"
     }
 }

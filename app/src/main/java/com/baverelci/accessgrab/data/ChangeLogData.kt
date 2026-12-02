@@ -10,9 +10,21 @@ data class ReleaseLog(
 object ChangeLogData {
     val releases = listOf(
         ReleaseLog(
+            version = "v2.5.0",
+            date = "3 Aralık 2026",
+            isLatest = true,
+            highlights = listOf(
+                "Uygulama İçi Müzik Tanıma Asistanı ('Çalan Şarkıyı Bul'): Ortamda duyduğunuz müziği tek dokunuşla 6 saniye dinleyerek şarkıyı ve sanatçıyı tanıyan, doğrudan HD oynatıcıda açan ve indirme listesini hazırlayan akıllı müzik asistanı.",
+                "Kalıcı Arama Sonuç Listesi & Geri Tuşu Koruması: Arattığınız şarkılardan birini MP3 veya MP4 olarak indirdiğinizde arama listeniz kaybolmaz; detay ekranından Geri tuşuyla tekrar yazmadan aynı listeye anında dönebilirsiniz.",
+                "YouTube Tarzı Önceki / Sonraki Video & 5 Sn Otomatik Geçiş: Canlı video ve müzik oynatıcıda Önceki/Sonraki video geçişi ve video bittiğinde 5 saniyelik sesli geri sayımla sıradaki videoya otomatik geçiş.",
+                "720p HD Video Oynatma & 'Tam Ekrana Geç' Modu: Videoların varsayılan olarak net 720p HD kalitede açılması, YouTube tarzı yatay/dikey Tam Ekran modu ve sıfır odak kaybı sağlayan TalkBack odak yönetimi.",
+                "12 Platform Desteği: YouTube, Instagram, TikTok, X/Twitter ve Facebook'a ek olarak SoundCloud, Pinterest, Reddit, Threads, Dailymotion, Vimeo ve Twitch klip indirme ve oynatma desteği."
+            )
+        ),
+        ReleaseLog(
             version = "v2.2.4",
             date = "27 Kasım 2026",
-            isLatest = true,
+            isLatest = false,
             highlights = listOf(
                 "Instagram Hikaye (Story), Öne Çıkanlar (Highlight) ve Reels Doğrudan İndirme Motoru: Oturum veya çerez gerektirmeden Instagram Hikayelerini (Stories), /share/ bağlantılarını ve Reels videolarını 0.5 saniyede çözümleyip doğrudan yüksek hızda MP4/MP3 indirme ve pencerede oynatma.",
                 "RAM Ön-Hazırlama (Pre-Build) & 8 Kanallı Ultra Hızlı İndirme: Siz videoyu incelerken veya oynatıcı penceresinde izlerken MP3 ses dosyasını sunucu RAM belleğinde (/dev/shm) arka planda önceden hazırlayarak 'İndir' düğmesine bastığınız anda beklemeden anında indirme.",

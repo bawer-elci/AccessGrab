@@ -15,6 +15,7 @@ import com.baverelci.accessgrab.player.InAppPlayerManager
 class PlayerActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         when (intent?.action) {
+            PlayerNotificationHelper.ACTION_PREV -> InAppPlayerManager.playPrevious()
             PlayerNotificationHelper.ACTION_TOGGLE -> InAppPlayerManager.togglePlayPause()
             PlayerNotificationHelper.ACTION_NEXT -> InAppPlayerManager.playNext()
             PlayerNotificationHelper.ACTION_STOP -> InAppPlayerManager.stop()
@@ -27,6 +28,7 @@ object PlayerNotificationHelper {
     private const val CHANNEL_ID = "accessgrab_media_player"
     private const val NOTIFICATION_ID = 3001
 
+    const val ACTION_PREV = "com.baverelci.accessgrab.PLAYER_PREV"
     const val ACTION_TOGGLE = "com.baverelci.accessgrab.PLAYER_TOGGLE"
     const val ACTION_NEXT = "com.baverelci.accessgrab.PLAYER_NEXT"
     const val ACTION_STOP = "com.baverelci.accessgrab.PLAYER_STOP"
@@ -56,14 +58,22 @@ object PlayerNotificationHelper {
     ) {
         ensureChannel(context)
 
+        val targetTab = if (InAppPlayerManager.state.value.isRemotePreview) 0 else 1
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("OPEN_TAB", 1)
+            putExtra("OPEN_TAB", targetTab)
         }
         val contentPending = PendingIntent.getActivity(
             context,
             3001,
             openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val prevPending = PendingIntent.getBroadcast(
+            context,
+            3005,
+            Intent(context, PlayerActionReceiver::class.java).apply { action = ACTION_PREV },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -100,6 +110,11 @@ object PlayerNotificationHelper {
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(
+                android.R.drawable.ic_media_previous,
+                "Önceki",
+                prevPending
+            )
             .addAction(
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 if (isPlaying) "Duraklat" else "Oynat",

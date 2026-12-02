@@ -1,0 +1,4 @@
+• Çalan Şarkıyı Bul (Müzik Asistanı): Ortamdaki müziği dinleyip şarkıyı bulur ve HD oynatıcıda açar.
+• Kalıcı Arama Listesi: Şarkı indirirken veya Geri tuşuna basınca arama listesi korunur.
+• 720p HD Tam Ekran Oynatıcı, Önceki/Sonraki video ve bitince 5 sn'de otomatik geçiş.
+• SoundCloud, Pinterest, Reddit, Threads, Dailymotion, Vimeo ve Twitch desteği (12 platform).

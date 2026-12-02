@@ -1,8 +1,13 @@
 package com.baverelci.accessgrab.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,14 +24,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.TrendingUp
@@ -65,9 +72,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.baverelci.accessgrab.R
 import com.baverelci.accessgrab.accessibility.AccessibilityHelper
+import com.baverelci.accessgrab.network.SearchResultItem
 import com.baverelci.accessgrab.player.InAppPlayerManager
 import com.baverelci.accessgrab.ui.components.AccessibleButton
 import com.baverelci.accessgrab.ui.components.ClipboardPromptCard
@@ -79,6 +89,7 @@ import com.baverelci.accessgrab.ui.components.QualitySelectorCard
 import com.baverelci.accessgrab.ui.components.SearchResultsCard
 import com.baverelci.accessgrab.ui.components.UrlInputCard
 import com.baverelci.accessgrab.viewmodel.MainViewModel
+import com.baverelci.accessgrab.viewmodel.MusicAssistantState
 import com.baverelci.accessgrab.viewmodel.UiState
 
 @Composable
@@ -94,11 +105,40 @@ fun MainScreen(
     val isHaptic by viewModel.prefs.isHapticEnabled.collectAsState()
     val isCompletionSound by viewModel.prefs.isCompletionSoundEnabled.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
+    val savedSearchState by viewModel.savedSearchState.collectAsState()
+    val musicAssistantState by viewModel.musicAssistantState.collectAsState()
     val queueFeedback by viewModel.queueFeedbackMessage.collectAsState()
     val activeAnnouncement by viewModel.activeAnnouncement.collectAsState()
     val activeTranscript by viewModel.activeTranscript.collectAsState()
 
-    // Sunucudan Gelen Canlı Duyuru / Mesaj Penceresi (#43)
+    // Akıllı Geri (Back) Tuşu Yönetimi:
+    // Kullanıcı diğer sekmelerdeyse İndir sekmesine döner; detay veya indirme ekranındaysa mevcut arama listesine (ör. 8 şarkıya) geri döner!
+    val canReturnToSearch = currentTab == 0 &&
+        savedSearchState != null &&
+        uiState !is UiState.SearchResultsReady &&
+        uiState !is UiState.Downloading
+    val isAssistantBusy = musicAssistantState is MusicAssistantState.Listening ||
+        musicAssistantState is MusicAssistantState.Analyzing
+
+    BackHandler(enabled = isAssistantBusy || canReturnToSearch || currentTab != 0) {
+        when {
+            isAssistantBusy -> {
+                viewModel.cancelMusicRecognitionAssistant()
+                AccessibilityHelper.announce(view, "Müzik tanıma iptal edildi.")
+            }
+            canReturnToSearch -> {
+                val queryName = savedSearchState?.query ?: "Arama"
+                val count = savedSearchState?.results?.size ?: 0
+                viewModel.returnToSavedSearch()
+                AccessibilityHelper.announce(view, "\"$queryName\" listesine geri dönüldü ($count sonuç).")
+            }
+            currentTab != 0 -> {
+                viewModel.selectTab(0)
+            }
+        }
+    }
+
+    // Sunucudan Gelen Canlı Duyuru / Mesaj Penceresi
     if (activeAnnouncement != null) {
         val ann = activeAnnouncement!!
         AlertDialog(
@@ -148,7 +188,7 @@ fun MainScreen(
         )
     }
 
-    // #60 — Videonun Konuşma Metni / Altyazı Bilgi Kartı
+    // Videonun Konuşma Metni / Altyazı Bilgi Kartı
     if (activeTranscript != null) {
         val tr = activeTranscript!!
         AlertDialog(
@@ -227,7 +267,7 @@ fun MainScreen(
 
     // Sekme değiştiğinde veya medya analizi/indirme başladığında klavyeyi otomatik kapat
     LaunchedEffect(currentTab, uiState) {
-        if (currentTab != 0 || uiState !is UiState.Idle) {
+        if (currentTab != 0 || uiState is UiState.Loading || uiState is UiState.Downloading) {
             focusManager.clearFocus()
             keyboardController?.hide()
         }
@@ -241,11 +281,14 @@ fun MainScreen(
             }
             is UiState.SearchResultsReady -> {
                 if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
-                AccessibilityHelper.announce(view, "\"${state.query}\" için ${state.results.size} sonuç bulundu. Bir videoya dokunarak doğrudan oynatıcı penceresinde izleyebilirsiniz.")
+                AccessibilityHelper.announce(
+                    view,
+                    "\"${state.query}\" için ${state.results.size} sonuç bulundu. Bir sonuca çift dokunarak HD çalabilir, Eylemler menüsünden MP3 veya MP4 indirebilirsiniz."
+                )
             }
             is UiState.MediaReady -> {
                 if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
-                val msg = "${state.data.platform} medyası hazır: ${state.data.title}. Pencerede izleyebilir veya MP4/MP3 olarak indirebilirsiniz."
+                val msg = "${state.data.platform} medyası hazır: ${state.data.title}. Pencerede HD izleyebilir veya MP4/MP3 olarak indirebilirsiniz."
                 AccessibilityHelper.announce(view, msg)
             }
             is UiState.Downloading -> {
@@ -256,7 +299,8 @@ fun MainScreen(
             is UiState.DownloadCompleted -> {
                 if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
                 if (isCompletionSound) AccessibilityHelper.playCompletionSound()
-                AccessibilityHelper.announce(view, "İndirme tamamlandı: ${state.title}")
+                val suffix = if (savedSearchState != null) " Arama listeniz ekranda hazır duruyor." else ""
+                AccessibilityHelper.announce(view, "İndirme tamamlandı: ${state.title}.$suffix")
             }
             is UiState.DownloadInitiated -> {
                 if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
@@ -374,6 +418,9 @@ fun DownloaderContent(
     val isHaptic by viewModel.prefs.isHapticEnabled.collectAsState()
     val urlInput by viewModel.urlInput.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
+    val savedSearchState by viewModel.savedSearchState.collectAsState()
+    val searchFocusTrigger by viewModel.searchFocusTrigger.collectAsState()
+    val musicAssistantState by viewModel.musicAssistantState.collectAsState()
     val selectedFormat by viewModel.selectedFormat.collectAsState()
     val selectedQuality by viewModel.selectedQuality.collectAsState()
     val clipboardUrl by viewModel.clipboardDetectedUrl.collectAsState()
@@ -384,13 +431,20 @@ fun DownloaderContent(
 
     var showHistoryDialog by remember { mutableStateOf(false) }
 
-    fun openVideoPopupPlayer(title: String, mediaUrl: String) {
+    fun openVideoPopupPlayer(
+        title: String,
+        mediaUrl: String,
+        queue: List<SearchResultItem>? = null,
+        author: String = ""
+    ) {
         if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
         val resumedMs = InAppPlayerManager.playRemotePreview(
             title = title,
             mediaUrl = mediaUrl,
             context = context,
-            prefs = viewModel.prefs
+            prefs = viewModel.prefs,
+            queue = queue,
+            author = author
         )
         if (resumedMs > 4000) {
             val mins = (resumedMs / 1000) / 60
@@ -400,12 +454,87 @@ fun DownloaderContent(
                 "$title kaldığınız yerden devam ediyor (${String.format("%02d:%02d", mins, secs)})."
             )
         } else {
-            AccessibilityHelper.announce(view, "$title video oynatıcı penceresinde açılıyor…")
+            AccessibilityHelper.announce(view, "$title HD oynatıcıda açılıyor…")
         }
     }
 
-    // #71 — İzleme ve İndirme Geçmişim Diyaloğu
+    fun launchMusicAssistantWithMicCheck() {
+        viewModel.startMusicRecognitionAssistant(
+            context = context,
+            onRecognizedPlay = { bestItem, allResults, fullQuery ->
+                if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                AccessibilityHelper.announce(
+                    view,
+                    "Şarkı bulundu: $fullQuery. HD oynatıcıda açılıyor."
+                )
+                InAppPlayerManager.playRemotePreview(
+                    title = bestItem.title,
+                    mediaUrl = bestItem.url,
+                    context = context,
+                    prefs = viewModel.prefs,
+                    forceFromStart = true,
+                    queue = allResults,
+                    author = bestItem.author
+                )
+            }
+        )
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            AccessibilityHelper.announce(view, "Mikrofon açıldı, çalan müzik dinleniyor. Lütfen telefonu müziğe yaklaştırın.")
+            launchMusicAssistantWithMicCheck()
+        } else {
+            if (isHaptic) AccessibilityHelper.vibrateError(context)
+            AccessibilityHelper.announce(view, "Çalan şarkıyı bulabilmek için mikrofon izni vermeniz gerekiyor.")
+        }
+    }
+
+    fun triggerMusicAssistant() {
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+            AccessibilityHelper.announce(view, "Dinleniyor, lütfen telefonu çalan müziğe yaklaştırın.")
+            launchMusicAssistantWithMicCheck()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(musicAssistantState) {
+        when (val ms = musicAssistantState) {
+            is MusicAssistantState.Analyzing -> {
+                if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                AccessibilityHelper.announce(view, "Ses kaydedildi, şarkı tanımlanıyor…")
+            }
+            is MusicAssistantState.Error -> {
+                if (isHaptic) AccessibilityHelper.vibrateError(context)
+                AccessibilityHelper.announce(view, ms.message)
+            }
+            else -> {}
+        }
+    }
+
+    // İzleme ve İndirme Geçmişim Diyaloğu
     if (showHistoryDialog) {
+        val historyQueue = remember(historyItems) {
+            historyItems.map { h ->
+                SearchResultItem(
+                    platform = "Geçmiş",
+                    title = h.title,
+                    author = h.actionType,
+                    duration = 0,
+                    durationFormatted = h.timestamp,
+                    thumbnail = "",
+                    url = h.url
+                )
+            }
+        }
         AlertDialog(
             onDismissRequest = { showHistoryDialog = false },
             title = {
@@ -455,11 +584,11 @@ fun DownloaderContent(
                                     .fillMaxWidth()
                                     .clickable {
                                         showHistoryDialog = false
-                                        openVideoPopupPlayer(entry.title, entry.url)
+                                        openVideoPopupPlayer(entry.title, entry.url, queue = historyQueue)
                                     }
                                     .semantics {
                                         this.role = Role.Button
-                                        this.contentDescription = "${entry.title}. ${entry.actionType}, ${entry.timestamp}$resumeBadge. Pencerede oynatmak için çift dokunun."
+                                        this.contentDescription = "${entry.title}. ${entry.actionType}, ${entry.timestamp}$resumeBadge. HD oynatmak için çift dokunun."
                                     }
                             ) {
                                 Column(
@@ -527,14 +656,14 @@ fun DownloaderContent(
                     modifier = Modifier.semantics { heading() }
                 )
                 Text(
-                    text = "Sosyal Medya Video & MP3 İndiricisi",
+                    text = "12 Platform HD Video & MP3 İndirici + Müzik Asistanı",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                 )
             }
         }
 
-        // Arama / Canlı Video Oynatıcı Penceresi (Görüntülü + İleri/Geri Sar + Duraklat/Oynat + İndir + Kaldığı Yerden Devam Et)
+        // HD Görüntülü Video Oynatıcı Penceresi (Tam Ekran + Önceki/Sonraki + 5 Sn Otomatik Geçiş + İndir)
         if (playerState.isActive && playerState.isRemotePreview) {
             InAppPlayerCard(
                 playerState = playerState,
@@ -551,8 +680,22 @@ fun DownloaderContent(
                     InAppPlayerManager.restartFromBeginning()
                     AccessibilityHelper.announce(view, "En baştan başlatıldı")
                 },
-                onNext = {},
-                onPrevious = {},
+                onNext = {
+                    if (InAppPlayerManager.playNext()) {
+                        val nextName = InAppPlayerManager.state.value.currentFile?.name ?: ""
+                        AccessibilityHelper.announce(view, "Sonraki videoya geçildi: $nextName")
+                    } else {
+                        AccessibilityHelper.announce(view, "Listenin sonundasınız")
+                    }
+                },
+                onPrevious = {
+                    if (InAppPlayerManager.playPrevious()) {
+                        val prevName = InAppPlayerManager.state.value.currentFile?.name ?: ""
+                        AccessibilityHelper.announce(view, "Önceki videoya geçildi: $prevName")
+                    } else {
+                        AccessibilityHelper.announce(view, "İlk videodasınız")
+                    }
+                },
                 onCycleSpeed = {
                     val newSpeed = InAppPlayerManager.cyclePlaybackSpeed()
                     val formatted = if (newSpeed % 1.0f == 0f) "${newSpeed.toInt()}x" else "${newSpeed}x"
@@ -561,6 +704,24 @@ fun DownloaderContent(
                 onCycleVolumeBoost = {
                     val newBoost = InAppPlayerManager.cycleVolumeBoost()
                     AccessibilityHelper.announce(view, "Ses gücü: %$newBoost")
+                },
+                onToggleFullscreen = {
+                    val nowFs = InAppPlayerManager.toggleFullscreen()
+                    AccessibilityHelper.announce(view, if (nowFs) "Tam ekrana geçildi" else "Tam ekrandan çıkıldı")
+                },
+                onToggleHdQuality = {
+                    val nowHd = InAppPlayerManager.toggleHdQuality()
+                    AccessibilityHelper.announce(
+                        view,
+                        if (nowHd) "HD 720p görüntü kalitesine geçiliyor" else "SD 360p veri tasarrufu kalitesine geçiliyor"
+                    )
+                },
+                onSkipAutoNextNow = {
+                    InAppPlayerManager.skipAutoNextNow()
+                },
+                onCancelAutoNext = {
+                    InAppPlayerManager.cancelAutoNextCountdown()
+                    AccessibilityHelper.announce(view, "Otomatik sonraki videoya geçiş iptal edildi")
                 },
                 onDownloadRemoteMp4 = { title, url ->
                     InAppPlayerManager.stop()
@@ -593,7 +754,7 @@ fun DownloaderContent(
             )
         }
 
-        // Panoda Algılanan Bağlantı Bildirimi (Varsa)
+        // Panoda Algılanan Bağlantı Bildirimi
         if (clipboardUrl != null) {
             ClipboardPromptCard(
                 url = clipboardUrl ?: "",
@@ -612,10 +773,144 @@ fun DownloaderContent(
                 viewModel.onUrlChanged(pasted)
                 viewModel.fetchMediaInfo(pasted)
             },
+            onStartMusicAssistant = { triggerMusicAssistant() },
             isLoading = uiState is UiState.Loading
         )
 
-        // #73 — Popüler Müzikler / Günün Trendleri & #71 — İzleme ve İndirme Geçmişim Hızlı Erişim Satırı
+        // MÜZİK TANIMA ASİSTANI ("Çalan Şarkıyı Bul ve Aç")
+        when (val mState = musicAssistantState) {
+            is MusicAssistantState.Listening -> {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Çalan Müzik Dinleniyor (${mState.remainingSeconds} sn)…",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Text(
+                                    text = "Lütfen telefonu müziğin duyulduğu yere yaklaştırın",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        AccessibleButton(
+                            text = "Dinlemeyi İptal Et",
+                            contentDesc = "Müzik tanıma dinlemesini iptal et",
+                            icon = Icons.Default.Close,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            onClick = { viewModel.cancelMusicRecognitionAssistant() }
+                        )
+                    }
+                }
+            }
+            is MusicAssistantState.Analyzing -> {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            this.liveRegion = LiveRegionMode.Polite
+                            this.contentDescription = "Şarkı tanımlanıyor ve hazırlanıyor, lütfen bekleyin"
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp)
+                            .clearAndSetSemantics { },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = "Şarkı Tanımlanıyor ve Açılıyor…",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+            is MusicAssistantState.Error -> {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = mState.message,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AccessibleButton(
+                                text = "Tekrar Dinle",
+                                contentDesc = "Çalan şarkıyı bulmak için mikrofonla tekrar dinle",
+                                icon = Icons.Default.Refresh,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.weight(1f),
+                                onClick = { triggerMusicAssistant() }
+                            )
+                            AccessibleButton(
+                                text = "Kapat",
+                                contentDesc = "Müzik asistanı uyarısını kapat",
+                                icon = Icons.Default.Close,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(0.8f),
+                                onClick = { viewModel.dismissMusicAssistantError() }
+                            )
+                        }
+                    }
+                }
+            }
+            MusicAssistantState.Idle -> {
+                AccessibleButton(
+                    text = "Çalan Şarkıyı Bul (Müzik Asistanı)",
+                    contentDesc = "Müzik Asistanı: Ortamda çalan müziği mikrofonla dinleyip şarkıyı bul ve doğrudan aç",
+                    icon = Icons.Default.GraphicEq,
+                    containerColor = MaterialTheme.colorScheme.tertiary,
+                    contentColor = MaterialTheme.colorScheme.onTertiary,
+                    onClick = { triggerMusicAssistant() }
+                )
+            }
+        }
+
+        // Günün Trendleri & İzleme/İndirme Geçmişim Hızlı Erişim Satırı
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -687,53 +982,69 @@ fun DownloaderContent(
                 errorMessage = errorState.message,
                 canRetry = errorState.canRetry,
                 onRetry = { viewModel.retryLastAction(context) },
-                onDismiss = { viewModel.resetState() }
+                onDismiss = { viewModel.dismissDownloadBannerKeepList() }
             )
         }
 
-        // Arama Sonuçları ve Oynatma Listesi (Playlist) Kartı
-        if (uiState is UiState.SearchResultsReady) {
-            val searchState = uiState as UiState.SearchResultsReady
-            SearchResultsCard(
-                query = searchState.query,
-                results = searchState.results,
-                canLoadMore = searchState.canLoadMore,
-                isLoadingMore = searchState.isLoadingMore,
-                onSelectResultForQuality = { item ->
-                    viewModel.selectSearchResultForQuality(item)
+        // Canlı İlerleme Çubuğu ve İndirme Yüzdesi Göstergesi (Üstte gösterilir, alttaki arama listesi kaybolmaz!)
+        if (uiState is UiState.Downloading) {
+            val state = uiState as UiState.Downloading
+            DownloadProgressCard(
+                title = state.title,
+                format = state.format,
+                progress = state.progress,
+                downloadedBytes = state.downloadedBytes,
+                totalBytes = state.totalBytes,
+                queueCount = downloadQueue.size,
+                queuedTitles = downloadQueue.map { it.title },
+                onCancelDownload = {
+                    if (isHaptic) AccessibilityHelper.vibrateError(context)
+                    viewModel.cancelActiveDownload()
                 },
-                onDirectDownload = { item, fmt, qual ->
-                    viewModel.selectFormat(fmt)
-                    viewModel.selectQuality(qual)
-                    viewModel.startTrackedDownload(
-                        context = context,
-                        mediaUrl = item.url,
-                        format = fmt,
-                        title = item.title,
-                        quality = qual
-                    )
-                },
-                onPreviewListen = { item ->
-                    openVideoPopupPlayer(item.title, item.url)
-                },
-                onDownloadAllList = { fmt, qual ->
-                    viewModel.downloadAllCurrentResults(context, fmt, qual)
-                },
-                onReadTranscript = { item ->
-                    viewModel.fetchVideoTranscript(item.url)
-                },
-                getSavedPositionMs = { title ->
-                    viewModel.prefs.getSavedPlaybackPosition(title)
-                },
-                onLoadMore = {
-                    viewModel.loadMoreSearchResults()
+                onCancelAllQueue = {
+                    if (isHaptic) AccessibilityHelper.vibrateError(context)
+                    viewModel.clearQueueAndCancelAll()
                 }
             )
         }
 
-        // Medya Başarıyla Yüklendiğinde Format ve Kalite Seçimi
+        // İndirme Tamamlandı Kartı (Arama listesi varsa "Tamam (Listede Kal)" sunar ve liste altta görünmeye devam eder!)
+        if (uiState is UiState.DownloadCompleted) {
+            val state = uiState as UiState.DownloadCompleted
+            DownloadCompletedCard(
+                title = state.title,
+                format = state.format,
+                hasActiveSearchList = savedSearchState != null,
+                onOpenFile = {
+                    viewModel.selectTab(1)
+                },
+                onDismissKeepList = {
+                    viewModel.dismissDownloadBannerKeepList()
+                },
+                onNewMedia = {
+                    viewModel.resetState()
+                    viewModel.clearInput()
+                }
+            )
+        }
+
+        // Tekil Medya Format ve Kalite Seçimi (Eğer arama listesinden gelindiyse üstte "Arama Listesine Dön" butonu yer alır!)
         if (uiState is UiState.MediaReady) {
             val media = (uiState as UiState.MediaReady).data
+            val savedList = savedSearchState
+            if (savedList != null) {
+                AccessibleButton(
+                    text = "\"${savedList.query}\" Listesine Dön (${savedList.results.size})",
+                    contentDesc = "${savedList.query} arama sonuçları listesine geri dön, toplam ${savedList.results.size} sonuç",
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = {
+                        viewModel.returnToSavedSearch()
+                        AccessibilityHelper.announce(view, "\"${savedList.query}\" listesine dönüldü.")
+                    }
+                )
+            }
             QualitySelectorCard(
                 media = media,
                 selectedFormat = selectedFormat,
@@ -761,7 +1072,12 @@ fun DownloaderContent(
                     )
                 },
                 onPreviewListen = {
-                    openVideoPopupPlayer(media.title, media.url)
+                    openVideoPopupPlayer(
+                        title = media.title,
+                        mediaUrl = media.url,
+                        queue = savedList?.results,
+                        author = media.author
+                    )
                 },
                 onReadTranscript = {
                     viewModel.fetchVideoTranscript(media.url)
@@ -770,40 +1086,64 @@ fun DownloaderContent(
             )
         }
 
-        // Canlı İlerleme Çubuğu ve İndirme Yüzdesi Göstergesi
-        if (uiState is UiState.Downloading) {
-            val state = uiState as UiState.Downloading
-            DownloadProgressCard(
-                title = state.title,
-                format = state.format,
-                progress = state.progress,
-                downloadedBytes = state.downloadedBytes,
-                totalBytes = state.totalBytes,
-                queueCount = downloadQueue.size,
-                queuedTitles = downloadQueue.map { it.title },
-                onCancelDownload = {
-                    if (isHaptic) AccessibilityHelper.vibrateError(context)
-                    viewModel.cancelActiveDownload()
-                },
-                onCancelAllQueue = {
-                    if (isHaptic) AccessibilityHelper.vibrateError(context)
-                    viewModel.clearQueueAndCancelAll()
-                }
-            )
+        // KALICI ARAMA SONUÇLARI VE OYNATMA LİSTESİ KARTI:
+        // Hem doğrudan arama durumunda, hem de listeden bir şarkı indirilirken veya indirme bittiğinde
+        // ekrandan ASLA kaybolmaz; kullanıcı tekrar yazmadan listedeki diğer şarkıları çalıp indirebilir!
+        val visibleSearchList: UiState.SearchResultsReady? = when {
+            uiState is UiState.SearchResultsReady -> uiState as UiState.SearchResultsReady
+            savedSearchState != null && (
+                uiState is UiState.Downloading ||
+                    uiState is UiState.DownloadCompleted ||
+                    uiState is UiState.Error ||
+                    uiState is UiState.Idle
+                ) -> savedSearchState
+            else -> null
         }
 
-        // İndirme Tamamlandı Kartı
-        if (uiState is UiState.DownloadCompleted) {
-            val state = uiState as UiState.DownloadCompleted
-            DownloadCompletedCard(
-                title = state.title,
-                format = state.format,
-                onOpenFile = {
-                    viewModel.selectTab(1)
+        if (visibleSearchList != null) {
+            SearchResultsCard(
+                query = visibleSearchList.query,
+                results = visibleSearchList.results,
+                canLoadMore = visibleSearchList.canLoadMore,
+                isLoadingMore = visibleSearchList.isLoadingMore,
+                focusTriggerKey = searchFocusTrigger,
+                onClearList = {
+                    viewModel.clearSavedSearch()
+                    AccessibilityHelper.announce(view, "Arama sonuç listesi kapatıldı.")
                 },
-                onNewMedia = {
-                    viewModel.resetState()
-                    viewModel.clearInput()
+                onSelectResultForQuality = { item ->
+                    viewModel.selectSearchResultForQuality(item)
+                },
+                onDirectDownload = { item, fmt, qual ->
+                    viewModel.selectFormat(fmt)
+                    viewModel.selectQuality(qual)
+                    viewModel.startTrackedDownload(
+                        context = context,
+                        mediaUrl = item.url,
+                        format = fmt,
+                        title = item.title,
+                        quality = qual
+                    )
+                },
+                onPreviewListen = { item ->
+                    openVideoPopupPlayer(
+                        title = item.title,
+                        mediaUrl = item.url,
+                        queue = visibleSearchList.results,
+                        author = item.author
+                    )
+                },
+                onDownloadAllList = { fmt, qual ->
+                    viewModel.downloadAllCurrentResults(context, fmt, qual)
+                },
+                onReadTranscript = { item ->
+                    viewModel.fetchVideoTranscript(item.url)
+                },
+                getSavedPositionMs = { title ->
+                    viewModel.prefs.getSavedPlaybackPosition(title)
+                },
+                onLoadMore = {
+                    viewModel.loadMoreSearchResults()
                 }
             )
         }

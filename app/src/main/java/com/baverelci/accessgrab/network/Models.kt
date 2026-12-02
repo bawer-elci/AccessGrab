@@ -104,3 +104,29 @@ data class TranscriptResponse(
     @SerializedName("language") val language: String,
     @SerializedName("transcript") val transcript: String
 )
+
+data class RecognizeRequest(
+    @SerializedName("audio_base64") val audioBase64: String,
+    @SerializedName("ext") val ext: String = "m4a",
+    @SerializedName("key") val key: String? = null
+)
+
+data class RecognizeResponse(
+    @SerializedName("success") val success: Boolean = false,
+    @SerializedName("recognized") val recognized: Boolean = false,
+    @SerializedName("track_title") val trackTitle: String = "",
+    @SerializedName("artist") val artist: String = "",
+    @SerializedName("full_query") val fullQuery: String = "",
+    @SerializedName("cover_url") val coverUrl: String = "",
+    @SerializedName("message") val message: String? = null,
+    @SerializedName("best_match") val bestMatch: SearchResultItem? = null,
+    @SerializedName("results") val results: List<SearchResultItem> = emptyList()
+)
+
+data class RelatedRequest(
+    @SerializedName("url") val url: String = "",
+    @SerializedName("title") val title: String = "",
+    @SerializedName("author") val author: String = "",
+    @SerializedName("limit") val limit: Int = 8,
+    @SerializedName("key") val key: String? = null
+)

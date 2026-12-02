@@ -17,6 +17,8 @@ import com.baverelci.accessgrab.data.AppLogger
 import com.baverelci.accessgrab.data.DownloadedMediaFile
 import com.baverelci.accessgrab.data.PreferencesManager
 import com.baverelci.accessgrab.network.AccessGrabApi
+import com.baverelci.accessgrab.network.RelatedRequest
+import com.baverelci.accessgrab.network.SearchResultItem
 import com.baverelci.accessgrab.notification.PlayerNotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class PlayerState(
@@ -40,7 +43,14 @@ data class PlayerState(
     val playbackSpeed: Float = 1.0f,
     val volumeBoostPercent: Int = 100,
     val videoWidth: Int = 0,
-    val videoHeight: Int = 0
+    val videoHeight: Int = 0,
+    val isFullscreen: Boolean = false,
+    val isHdQuality: Boolean = true,
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
+    val nextTitle: String? = null,
+    val queuePositionText: String = "",
+    val autoNextCountdownSec: Int? = null
 ) {
     val isActive: Boolean get() = currentFile != null
     val formattedPosition: String get() = formatTimeMs(currentPositionMs)
@@ -51,6 +61,7 @@ data class PlayerState(
         200 -> "%200 Maksimum Ses"
         else -> "%100 Normal Ses"
     }
+    val qualityLabel: String get() = if (isHdQuality) "HD (720p)" else "SD (360p)"
 }
 
 private fun formatTimeMs(ms: Int): String {
@@ -73,7 +84,13 @@ object InAppPlayerManager {
 
     private var activeSurfaceHolder: SurfaceHolder? = null
     private var progressJob: Job? = null
+    private var autoNextJob: Job? = null
+    private var relatedFetchJob: Job? = null
+
     private var playlist: List<DownloadedMediaFile> = emptyList()
+    private var remoteQueue: List<SearchResultItem> = emptyList()
+    private var remoteIndex: Int = 0
+
     private var appContext: Context? = null
     private var prefsManager: PreferencesManager? = null
 
@@ -83,7 +100,6 @@ object InAppPlayerManager {
     private val availableSpeeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
     private val availableBoosts = listOf(100, 150, 200)
 
-    // #49 — Telefon araması veya sesli mesaj geldiğinde otomatik duraklatıp görüşme bitince devam ettiren AudioFocus dinleyicisi
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
@@ -122,16 +138,69 @@ object InAppPlayerManager {
         }
     }
 
+    fun setFullscreen(fullscreen: Boolean) {
+        if (_state.value.isActive) {
+            _state.value = _state.value.copy(isFullscreen = fullscreen)
+        }
+    }
+
+    fun toggleFullscreen(): Boolean {
+        val next = !_state.value.isFullscreen
+        if (_state.value.isActive) {
+            _state.value = _state.value.copy(isFullscreen = next)
+        }
+        return next
+    }
+
+    fun pauseIfPlaying() {
+        cancelAutoNextCountdown()
+        if (_state.value.isPlaying) {
+            pausedByAudioFocus = false
+            pauseInternal()
+        }
+    }
+
     /**
-     * #8 — Arama sonuçlarında veya incelenen medyada dosyayı telefona indirmeden önce görüntülü + sesli canlı oynatıcı penceresinde açar.
-     * Yarıda kaldıysa kaldığı saniyeden devam eder.
+     * Canlı oynatmada HD (720p) ve SD (360p) kalitesi arasında kaldığı saniyeyi koruyarak geçiş yapar.
+     */
+    fun toggleHdQuality(): Boolean {
+        val currentState = _state.value
+        val nextHd = !currentState.isHdQuality
+        prefsManager?.setHdPreviewEnabled(nextHd)
+        _state.value = currentState.copy(isHdQuality = nextHd)
+
+        val ctx = appContext
+        val remoteUrl = currentState.remoteMediaUrl
+        val currentTitle = currentState.currentFile?.name
+        if (currentState.isRemotePreview && ctx != null && !remoteUrl.isNullOrBlank() && !currentTitle.isNullOrBlank()) {
+            val pos = currentState.currentPositionMs
+            if (pos > 1000) {
+                prefsManager?.savePlaybackPosition(currentTitle, pos)
+            }
+            playRemotePreviewInternal(
+                title = currentTitle,
+                mediaUrl = remoteUrl,
+                context = ctx,
+                forceFromStart = false,
+                keepFullscreen = currentState.isFullscreen,
+                overridePositionMs = pos
+            )
+        }
+        return nextHd
+    }
+
+    /**
+     * Arama sonuçlarında, Trendler'de, Oynatma Listelerinde veya tekil bağlantılarda
+     * HD görüntülü + sesli oynatıcıyı açar; Önceki/Sonraki video ve 5 sn otomatik geçiş kuyruğunu kurar.
      */
     fun playRemotePreview(
         title: String,
         mediaUrl: String,
         context: Context,
         prefs: PreferencesManager? = null,
-        forceFromStart: Boolean = false
+        forceFromStart: Boolean = false,
+        queue: List<SearchResultItem>? = null,
+        author: String = ""
     ): Int {
         appContext = context.applicationContext
         if (prefs != null) {
@@ -139,29 +208,155 @@ object InAppPlayerManager {
         } else if (prefsManager == null) {
             prefsManager = PreferencesManager(context.applicationContext)
         }
+
+        if (!queue.isNullOrEmpty()) {
+            val idx = queue.indexOfFirst { it.url == mediaUrl }
+            if (idx >= 0) {
+                remoteQueue = queue
+                remoteIndex = idx
+            } else {
+                val head = SearchResultItem(
+                    platform = "Video",
+                    title = title,
+                    author = author,
+                    duration = 0,
+                    durationFormatted = "",
+                    thumbnail = "",
+                    url = mediaUrl
+                )
+                remoteQueue = listOf(head) + queue
+                remoteIndex = 0
+            }
+        } else {
+            val existingIdx = remoteQueue.indexOfFirst { it.url == mediaUrl }
+            if (existingIdx >= 0 && remoteQueue.size > 1) {
+                remoteIndex = existingIdx
+            } else {
+                remoteQueue = listOf(
+                    SearchResultItem(
+                        platform = "Video",
+                        title = title,
+                        author = author,
+                        duration = 0,
+                        durationFormatted = "",
+                        thumbnail = "",
+                        url = mediaUrl
+                    )
+                )
+                remoteIndex = 0
+            }
+        }
+
+        val resumed = playRemotePreviewInternal(
+            title = title,
+            mediaUrl = mediaUrl,
+            context = context,
+            forceFromStart = forceFromStart,
+            keepFullscreen = _state.value.isFullscreen
+        )
+
+        // Kuyrukta tek video varsa veya son videoya gelindiyse YouTube'daki gibi arka planda ilgili sonraki videoları hazırla
+        if (remoteQueue.size <= 1 || remoteIndex >= remoteQueue.size - 1) {
+            fetchAndAppendRelatedVideos(mediaUrl = mediaUrl, title = title, author = author)
+        }
+
+        return resumed
+    }
+
+    private fun fetchAndAppendRelatedVideos(mediaUrl: String, title: String, author: String) {
+        relatedFetchJob?.cancel()
+        relatedFetchJob = scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    AccessGrabApi.service.getRelatedVideos(
+                        RelatedRequest(url = mediaUrl, title = title, author = author, limit = 8)
+                    )
+                }
+                if (response.results.isNotEmpty() && _state.value.isRemotePreview) {
+                    val existingUrls = remoteQueue.map { it.url }.toHashSet()
+                    val fresh = response.results.filterNot { existingUrls.contains(it.url) }
+                    if (fresh.isNotEmpty()) {
+                        remoteQueue = remoteQueue + fresh
+                        refreshQueueFlags()
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun refreshQueueFlags() {
+        val s = _state.value
+        if (!s.isActive) return
+        if (s.isRemotePreview) {
+            val hasPrev = remoteIndex > 0
+            val hasNxt = remoteIndex + 1 < remoteQueue.size
+            val nxtTitle = remoteQueue.getOrNull(remoteIndex + 1)?.title
+            val posTxt = if (remoteQueue.size > 1) "${remoteIndex + 1} / ${remoteQueue.size}" else ""
+            _state.value = s.copy(
+                hasPrevious = hasPrev,
+                hasNext = hasNxt,
+                nextTitle = nxtTitle,
+                queuePositionText = posTxt
+            )
+        } else {
+            val currentPath = s.currentFile?.file?.absolutePath
+            val idx = if (currentPath != null) playlist.indexOfFirst { it.file.absolutePath == currentPath } else -1
+            val hasPrev = idx > 0
+            val hasNxt = idx >= 0 && idx + 1 < playlist.size
+            val nxtTitle = if (hasNxt) playlist[idx + 1].name else null
+            val posTxt = if (idx >= 0 && playlist.size > 1) "${idx + 1} / ${playlist.size}" else ""
+            _state.value = s.copy(
+                hasPrevious = hasPrev,
+                hasNext = hasNxt,
+                nextTitle = nxtTitle,
+                queuePositionText = posTxt
+            )
+        }
+        updateMediaSessionState()
+    }
+
+    private fun playRemotePreviewInternal(
+        title: String,
+        mediaUrl: String,
+        context: Context,
+        forceFromStart: Boolean = false,
+        keepFullscreen: Boolean = false,
+        overridePositionMs: Int? = null
+    ): Int {
+        cancelAutoNextCountdown()
         saveCurrentPositionIfApplicable()
         stopInternal()
 
-        val savedPos = if (!forceFromStart) {
-            prefsManager?.getSavedPlaybackPosition(title) ?: 0
-        } else {
-            prefsManager?.clearSavedPlaybackPosition(title)
-            0
+        val savedPos = when {
+            overridePositionMs != null -> overridePositionMs
+            !forceFromStart -> prefsManager?.getSavedPlaybackPosition(title) ?: 0
+            else -> {
+                prefsManager?.clearSavedPlaybackPosition(title)
+                0
+            }
         }
 
-        // İzleme geçmişine otomatik kaydet (#71)
         prefsManager?.addWatchOrDownloadHistory(title = title, url = mediaUrl, actionType = "İzlendi")
 
-        val streamUrl = AccessGrabApi.buildPreviewUrl(mediaUrl)
+        val isHd = prefsManager?.isHdPreviewEnabled?.value ?: true
+        val nextUrl = remoteQueue.getOrNull(remoteIndex + 1)?.url
+        val streamUrl = AccessGrabApi.buildPreviewUrl(
+            mediaUrl = mediaUrl,
+            quality = if (isHd) "hd" else "sd",
+            nextUrl = nextUrl
+        )
+        val isSoundCloudAudio = mediaUrl.contains("soundcloud.com", ignoreCase = true) ||
+            mediaUrl.contains("snd.sc", ignoreCase = true)
+
         val previewItem = DownloadedMediaFile(
-            file = File(context.cacheDir, "Canli_Onizleme.mp4"),
+            file = File(context.cacheDir, if (isSoundCloudAudio) "Canli_Ses.mp3" else "Canli_Onizleme.mp4"),
             name = title,
             sizeBytes = 0L,
-            formattedSize = "Canlı Video",
+            formattedSize = if (isHd) "HD Canlı Akış" else "SD Canlı Akış",
             lastModified = System.currentTimeMillis(),
             formattedDate = "Canlı Oynatıcı",
-            isAudio = false,
-            extension = "CANLI VIDEO"
+            isAudio = isSoundCloudAudio,
+            extension = if (isSoundCloudAudio) "CANLI SES" else "CANLI HD VIDEO"
         )
 
         val currentSpeed = _state.value.playbackSpeed
@@ -176,7 +371,13 @@ object InAppPlayerManager {
             currentPositionMs = savedPos,
             durationMs = 0,
             playbackSpeed = currentSpeed,
-            volumeBoostPercent = currentBoost
+            volumeBoostPercent = currentBoost,
+            isFullscreen = keepFullscreen && !isSoundCloudAudio,
+            isHdQuality = isHd,
+            hasPrevious = remoteIndex > 0,
+            hasNext = remoteIndex + 1 < remoteQueue.size,
+            nextTitle = remoteQueue.getOrNull(remoteIndex + 1)?.title,
+            queuePositionText = if (remoteQueue.size > 1) "${remoteIndex + 1} / ${remoteQueue.size}" else ""
         )
 
         requestAudioFocus()
@@ -189,13 +390,15 @@ object InAppPlayerManager {
                 } catch (_: Exception) {}
                 setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .setContentType(if (isSoundCloudAudio) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_MOVIE)
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
                 setDataSource(streamUrl)
-                activeSurfaceHolder?.let { holder ->
-                    try { setDisplay(holder) } catch (_: Exception) {}
+                if (!isSoundCloudAudio) {
+                    activeSurfaceHolder?.let { holder ->
+                        try { setDisplay(holder) } catch (_: Exception) {}
+                    }
                 }
                 setOnVideoSizeChangedListener { _, w, h ->
                     if (w > 0 && h > 0) {
@@ -203,8 +406,10 @@ object InAppPlayerManager {
                     }
                 }
                 setOnPreparedListener { player ->
-                    activeSurfaceHolder?.let { holder ->
-                        try { player.setDisplay(holder) } catch (_: Exception) {}
+                    if (!isSoundCloudAudio) {
+                        activeSurfaceHolder?.let { holder ->
+                            try { player.setDisplay(holder) } catch (_: Exception) {}
+                        }
                     }
                     applyBoostToPlayer(player, _state.value.volumeBoostPercent)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -213,10 +418,13 @@ object InAppPlayerManager {
                         } catch (_: Exception) {}
                     }
                     val totalDur = player.duration.coerceAtLeast(0)
-                    if (savedPos > 4000 && (totalDur <= 0 || savedPos < totalDur - 3000)) {
-                        try {
-                            player.seekTo(savedPos)
-                        } catch (_: Exception) {}
+                    val targetSeek = if (overridePositionMs != null && overridePositionMs > 1000 && (totalDur <= 0 || overridePositionMs < totalDur - 1500)) {
+                        overridePositionMs
+                    } else if (savedPos > 4000 && (totalDur <= 0 || savedPos < totalDur - 3000)) {
+                        savedPos
+                    } else 0
+                    if (targetSeek > 0) {
+                        try { player.seekTo(targetSeek) } catch (_: Exception) {}
                     }
                     player.start()
                     _state.value = _state.value.copy(
@@ -227,13 +435,13 @@ object InAppPlayerManager {
                         videoWidth = player.videoWidth.coerceAtLeast(0),
                         videoHeight = player.videoHeight.coerceAtLeast(0)
                     )
-                    updateMediaSessionState()
+                    refreshQueueFlags()
                     updateNotification()
                     startProgressTicker()
                 }
                 setOnCompletionListener {
                     prefsManager?.clearSavedPlaybackPosition(title)
-                    stop()
+                    onTrackFinished()
                 }
                 setOnErrorListener { _, what, extra ->
                     AppLogger.log("PREVIEW_ERR", "Canlı video oynatma hatası: what=$what, extra=$extra ($title)")
@@ -243,7 +451,7 @@ object InAppPlayerManager {
                 prepareAsync()
             }
             mediaPlayer = mp
-            AppLogger.log("PREVIEW_START", "Canlı video oynatıcı başlatıldı: $title (Kaldığı yer: $savedPos ms)")
+            AppLogger.log("PREVIEW_START", "HD Canlı video oynatıcı başlatıldı: $title (Kaldığı yer: $savedPos ms)")
         } catch (e: Exception) {
             AppLogger.log("PREVIEW_ERR", "Canlı video oynatıcı açılamadı: $title", e)
             stop()
@@ -266,6 +474,7 @@ object InAppPlayerManager {
             playlist = listOf(target)
         }
 
+        cancelAutoNextCountdown()
         saveCurrentPositionIfApplicable()
         stopInternal()
 
@@ -278,6 +487,8 @@ object InAppPlayerManager {
 
         val currentSpeed = _state.value.playbackSpeed
         val currentBoost = _state.value.volumeBoostPercent
+        val keepFullscreen = _state.value.isFullscreen && !target.isAudio
+        val idx = playlist.indexOfFirst { it.file.absolutePath == target.file.absolutePath }
 
         _state.value = PlayerState(
             currentFile = target,
@@ -287,7 +498,13 @@ object InAppPlayerManager {
             currentPositionMs = savedPos,
             durationMs = 0,
             playbackSpeed = currentSpeed,
-            volumeBoostPercent = currentBoost
+            volumeBoostPercent = currentBoost,
+            isFullscreen = keepFullscreen,
+            isHdQuality = prefsManager?.isHdPreviewEnabled?.value ?: true,
+            hasPrevious = idx > 0,
+            hasNext = idx >= 0 && idx + 1 < playlist.size,
+            nextTitle = if (idx >= 0 && idx + 1 < playlist.size) playlist[idx + 1].name else null,
+            queuePositionText = if (idx >= 0 && playlist.size > 1) "${idx + 1} / ${playlist.size}" else ""
         )
 
         requestAudioFocus()
@@ -307,10 +524,10 @@ object InAppPlayerManager {
                         .build()
                 )
                 setDataSource(target.file.absolutePath)
-                activeSurfaceHolder?.let { holder ->
-                    try {
-                        setDisplay(holder)
-                    } catch (_: Exception) {}
+                if (!target.isAudio) {
+                    activeSurfaceHolder?.let { holder ->
+                        try { setDisplay(holder) } catch (_: Exception) {}
+                    }
                 }
                 setOnVideoSizeChangedListener { _, width, height ->
                     _state.value = _state.value.copy(
@@ -319,10 +536,10 @@ object InAppPlayerManager {
                     )
                 }
                 setOnPreparedListener { player ->
-                    activeSurfaceHolder?.let { holder ->
-                        try {
-                            player.setDisplay(holder)
-                        } catch (_: Exception) {}
+                    if (!target.isAudio) {
+                        activeSurfaceHolder?.let { holder ->
+                            try { player.setDisplay(holder) } catch (_: Exception) {}
+                        }
                     }
                     applyBoostToPlayer(player, _state.value.volumeBoostPercent)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -347,13 +564,13 @@ object InAppPlayerManager {
                         videoWidth = player.videoWidth,
                         videoHeight = player.videoHeight
                     )
-                    updateMediaSessionState()
+                    refreshQueueFlags()
                     updateNotification()
                     startProgressTicker()
                 }
                 setOnCompletionListener {
                     prefsManager?.clearSavedPlaybackPosition(target.name)
-                    playNextOrStop()
+                    onTrackFinished()
                 }
                 setOnErrorListener { _, what, extra ->
                     AppLogger.log("PLAYER_ERR", "MediaPlayer hatası: what=$what, extra=$extra (${target.name})")
@@ -373,8 +590,51 @@ object InAppPlayerManager {
     }
 
     /**
-     * #5 — %200 Ses Güçlendirici (LoudnessEnhancer: %100 Normal -> %150 Yüksek -> %200 Maksimum)
+     * Video veya şarkı bittiğinde:
+     * Sırada başka medya varsa 5 saniyelik geri sayım (5.. 4.. 3.. 2.. 1..) başlatıp otomatik sonraki videoya geçer!
      */
+    private fun onTrackFinished() {
+        progressJob?.cancel()
+        progressJob = null
+        refreshQueueFlags()
+        val s = _state.value
+        val dur = s.durationMs
+        _state.value = s.copy(
+            isPlaying = false,
+            currentPositionMs = dur
+        )
+        updateMediaSessionState()
+        updateNotification()
+
+        val autoNext = prefsManager?.isAutoNextEnabled?.value ?: true
+        if (s.hasNext && autoNext) {
+            autoNextJob?.cancel()
+            autoNextJob = scope.launch {
+                for (sec in 5 downTo 1) {
+                    _state.value = _state.value.copy(autoNextCountdownSec = sec)
+                    delay(1000L)
+                }
+                _state.value = _state.value.copy(autoNextCountdownSec = null)
+                playNext()
+            }
+        } else if (!s.hasNext && !s.isRemotePreview) {
+            stop()
+        }
+    }
+
+    fun skipAutoNextNow() {
+        cancelAutoNextCountdown()
+        playNext()
+    }
+
+    fun cancelAutoNextCountdown() {
+        autoNextJob?.cancel()
+        autoNextJob = null
+        if (_state.value.autoNextCountdownSec != null) {
+            _state.value = _state.value.copy(autoNextCountdownSec = null)
+        }
+    }
+
     fun cycleVolumeBoost(): Int {
         val current = _state.value.volumeBoostPercent
         val idx = availableBoosts.indexOfFirst { it == current }
@@ -399,10 +659,9 @@ object InAppPlayerManager {
     }
 
     fun restartFromBeginning() {
+        cancelAutoNextCountdown()
         val current = _state.value.currentFile ?: return
-        if (!_state.value.isRemotePreview) {
-            prefsManager?.clearSavedPlaybackPosition(current.name)
-        }
+        prefsManager?.clearSavedPlaybackPosition(current.name)
         val mp = mediaPlayer
         if (mp != null) {
             try {
@@ -411,11 +670,13 @@ object InAppPlayerManager {
                 _state.value = _state.value.copy(currentPositionMs = 0, isPlaying = true)
                 updateMediaSessionState()
                 updateNotification()
+                startProgressTicker()
             } catch (_: Exception) {}
         }
     }
 
     fun togglePlayPause(): Boolean {
+        cancelAutoNextCountdown()
         val mp = mediaPlayer ?: return false
         return if (mp.isPlaying) {
             pausedByAudioFocus = false
@@ -423,6 +684,9 @@ object InAppPlayerManager {
             false
         } else {
             requestAudioFocus()
+            if (_state.value.durationMs > 0 && _state.value.currentPositionMs >= _state.value.durationMs - 800) {
+                try { mp.seekTo(0) } catch (_: Exception) {}
+            }
             resumeInternal()
             true
         }
@@ -460,6 +724,7 @@ object InAppPlayerManager {
     }
 
     fun seekBy(deltaMs: Int) {
+        cancelAutoNextCountdown()
         val mp = mediaPlayer ?: return
         try {
             val dur = mp.duration.coerceAtLeast(0)
@@ -493,34 +758,72 @@ object InAppPlayerManager {
     }
 
     fun playNext(): Boolean {
-        if (_state.value.isRemotePreview) return false
+        cancelAutoNextCountdown()
+        val ctx = appContext
+        if (_state.value.isRemotePreview) {
+            if (ctx != null && remoteIndex + 1 < remoteQueue.size) {
+                remoteIndex += 1
+                val targetItem = remoteQueue[remoteIndex]
+                playRemotePreviewInternal(
+                    title = targetItem.title,
+                    mediaUrl = targetItem.url,
+                    context = ctx,
+                    forceFromStart = true,
+                    keepFullscreen = _state.value.isFullscreen
+                )
+                if (remoteIndex >= remoteQueue.size - 1) {
+                    fetchAndAppendRelatedVideos(
+                        mediaUrl = targetItem.url,
+                        title = targetItem.title,
+                        author = targetItem.author
+                    )
+                }
+                return true
+            }
+            return false
+        }
+
         val currentPath = _state.value.currentFile?.file?.absolutePath ?: return false
         val idx = playlist.indexOfFirst { it.file.absolutePath == currentPath }
         if (idx >= 0 && idx + 1 < playlist.size) {
-            playMedia(playlist[idx + 1], playlist, appContext, prefsManager)
+            playMedia(playlist[idx + 1], playlist, appContext, prefsManager, forceFromStart = true)
             return true
         }
         return false
     }
 
     fun playPrevious(): Boolean {
-        if (_state.value.isRemotePreview) return false
+        cancelAutoNextCountdown()
+        val ctx = appContext
+        if (_state.value.isRemotePreview) {
+            if (ctx != null && remoteIndex > 0) {
+                remoteIndex -= 1
+                val targetItem = remoteQueue[remoteIndex]
+                playRemotePreviewInternal(
+                    title = targetItem.title,
+                    mediaUrl = targetItem.url,
+                    context = ctx,
+                    forceFromStart = true,
+                    keepFullscreen = _state.value.isFullscreen
+                )
+                return true
+            }
+            return false
+        }
+
         val currentPath = _state.value.currentFile?.file?.absolutePath ?: return false
         val idx = playlist.indexOfFirst { it.file.absolutePath == currentPath }
         if (idx > 0) {
-            playMedia(playlist[idx - 1], playlist, appContext, prefsManager)
+            playMedia(playlist[idx - 1], playlist, appContext, prefsManager, forceFromStart = true)
             return true
         }
         return false
     }
 
-    private fun playNextOrStop() {
-        if (!playNext()) {
-            stop()
-        }
-    }
-
     fun stop() {
+        cancelAutoNextCountdown()
+        relatedFetchJob?.cancel()
+        relatedFetchJob = null
         pausedByAudioFocus = false
         saveCurrentPositionIfApplicable()
         stopInternal()
@@ -530,9 +833,6 @@ object InAppPlayerManager {
         _state.value = PlayerState()
     }
 
-    /**
-     * #26 — TalkBack "İki Parmakla Çift Dokunma" ve Bluetooth Kulaklık Tuşu Tam Desteği (MediaSession)
-     */
     private fun ensureMediaSession(title: String) {
         val ctx = appContext ?: return
         try {
@@ -584,17 +884,17 @@ object InAppPlayerManager {
         val session = mediaSession ?: return
         val s = _state.value
         try {
+            var actions = PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_FAST_FORWARD or
+                PlaybackState.ACTION_REWIND or
+                PlaybackState.ACTION_STOP
+            if (s.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+            if (s.hasPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+
             val pbState = PlaybackState.Builder()
-                .setActions(
-                    PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_PLAY or
-                        PlaybackState.ACTION_PAUSE or
-                        PlaybackState.ACTION_SKIP_TO_NEXT or
-                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackState.ACTION_FAST_FORWARD or
-                        PlaybackState.ACTION_REWIND or
-                        PlaybackState.ACTION_STOP
-                )
+                .setActions(actions)
                 .setState(
                     if (s.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                     s.currentPositionMs.toLong(),

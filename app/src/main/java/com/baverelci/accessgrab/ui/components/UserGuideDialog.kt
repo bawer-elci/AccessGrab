@@ -34,12 +34,12 @@ fun UserGuideDialog(
     onDismiss: () -> Unit
 ) {
     val guideItems = listOf(
-        "1. Doğrudan Kelimeyle veya Sesle Arama" to "YouTube veya sosyal medyaya girip link kopyalamanıza gerek yoktur. İndir sekmesindeki kutuya doğrudan şarkı, sanatçı veya video adını yazabilir ya da 'Sesle Ara' butonuna basıp konuşarak sonuçları listeleyebilirsiniz.",
-        "2. TalkBack Eylemler Menüsü ile Hızlı Kontrol" to "Arama sonuçlarında, medya bilgisi kartında veya Kütüphane'deki bir dosyanın üzerindeyken parmağınızı yukarı/aşağı kaydırarak (TalkBack Eylemler menüsüyle) doğrudan MP3/MP4 indirebilir, önizleme dinleyebilir, paylaşabilir veya zil sesi yapabilirsiniz.",
-        "3. İndirmeden Önce Canlı Önizleme" to "Arama sonuçlarında 'Diğer Seçenekler' menüsünden veya TalkBack Eylemler'den 'İndirmeden Önce Önizle / Dinle' seçeneğiyle dosyayı telefona kaydetmeden önce dinleyip doğru kayıt olduğundan emin olabilirsiniz.",
-        "4. İki Parmakla Çift Dokunma & Sallayarak Kontrol" to "Oynatıcı açıkken ekranda buton aramaya gerek kalmadan iki parmağınızla ekrana çift dokunarak, kulaklık tuşuna basarak veya telefonu elinizde hafifçe sallayarak medyayı duraklatıp başlatabilirsiniz.",
-        "5. %200 Ses Güçlendirici ve Kaldığım Yerden Devam Et" to "Oynatıcı penceresindeki 'Ses (%150 / %200)' butonuyla kısık sesli kayıtları güçlendirebilirsiniz. Uzun ders ve sohbet kayıtlarını kapattığınızda uygulama kaldığınız saniyeyi hatırlar ve bir sonraki açılışta oradan devam eder.",
-        "6. 30 Saniye Nakarat Kesici & Zil / Alarm / Bildirim Sesi" to "Oynatıcıda şarkıyı dinlerken tam sevdiğiniz nakarat saniyesinde 'Bu Saniyeden 30 Sn Zil Sesi Yap' butonuna basarak o bölümü kesip zil sesi yapabilirsiniz. Kütüphane'deki 'Diğer Seçenekler' menüsünden Zil Sesi, Alarm Sesi veya Bildirim Sesi atayabilir ve istediğiniz an tek dokunuşla eski sesinize dönebilirsiniz."
+        "1. Çalan Şarkıyı Bul (Müzik Tanıma Asistanı)" to "Dışarıda, televizyonda veya radyoda bir müzik duyduğunuzda İndir sekmesindeki 'Çalan Şarkıyı Bul (Müzik Asistanı)' butonuna basın. Uygulama ortam müziğini 6 saniye dinleyip şarkıyı tanır, doğrudan HD oynatıcıda açar ve indirme listesini hazırlar.",
+        "2. Kalıcı Arama Listesi & Geri Dönüş Kolaylığı" to "Bir sanatçı veya şarkı arattığınızda gelen sonuçlardan birini MP3 veya video olarak indirdiğinizde arama listeniz kaybolmaz. Detay ekranındayken telefonun Geri tuşuna basarak tekrar yazmadan aynı listeye dönebilirsiniz.",
+        "3. HD Tam Ekran Oynatıcı & 5 Sn Otomatik Geçiş" to "Videolar HD (720p) kalitesinde açılır. Oynatıcıda 'Önceki', 'Sonraki' ve 'Tam Ekrana Geç' butonlarını kullanabilirsiniz. Bir video bittiğinde 5 saniye geri sayımla sıradaki videoya otomatik geçilir.",
+        "4. TalkBack Eylemler Menüsü ile Hızlı Kontrol" to "Arama sonuçlarında, medya bilgisi kartında veya Kütüphane'deki bir dosyanın üzerindeyken parmağınızı yukarı/aşağı kaydırarak (TalkBack Eylemler menüsüyle) doğrudan MP3/MP4 indirebilir, HD izleyebilir, paylaşabilir veya zil sesi yapabilirsiniz.",
+        "5. İki Parmakla Çift Dokunma & Sallayarak Kontrol" to "Oynatıcı açıkken ekranda buton aramaya gerek kalmadan iki parmağınızla ekrana çift dokunarak, kulaklık tuşuna basarak veya telefonu elinizde hafifçe sallayarak medyayı duraklatıp başlatabilirsiniz.",
+        "6. %200 Ses Güçlendirici ve 30 Sn Zil Sesi Kesici" to "Oynatıcı penceresindeki 'Ses (%150 / %200)' butonuyla kısık sesli kayıtları güçlendirebilir, 'Bu Saniyeden 30 Sn Zil Sesi Yap' butonuyla sevdiğiniz bölümü doğrudan telefon zil sesi yapabilirsiniz."
     )
 
     AlertDialog(

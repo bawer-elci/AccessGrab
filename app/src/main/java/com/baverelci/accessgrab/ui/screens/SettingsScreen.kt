@@ -88,6 +88,8 @@ fun SettingsScreen(
     val isShakePlayPause by prefs.isShakeToPlayPauseEnabled.collectAsState()
     val isCompletionSound by prefs.isCompletionSoundEnabled.collectAsState()
     val isHighContrastLargeText by prefs.isHighContrastLargeText.collectAsState()
+    val isAutoNextVideo by prefs.isAutoNextEnabled.collectAsState()
+    val isHdPreview by prefs.isHdPreviewEnabled.collectAsState()
     val defaultFormat by prefs.defaultFormat.collectAsState()
 
     val updateInfo by viewModel.updateInfo.collectAsState()
@@ -756,6 +758,80 @@ fun SettingsScreen(
                     Switch(
                         checked = isShakePlayPause,
                         onCheckedChange = { prefs.setShakeToPlayPauseEnabled(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.primary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Video Bittiğinde 5 Saniyede Sıradaki Videoya Otomatik Geçiş Anahtarı
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            this.contentDescription = "Otomatik Sonraki Videoya Geçiş anahtarı, şu an ${if (isAutoNextVideo) "açık" else "kapalı"}. Video bittiğinde 5 saniye içinde sıradaki videoya geçer."
+                        }
+                        .clickable {
+                            prefs.setAutoNextEnabled(!isAutoNextVideo)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Otomatik Sonraki Videoya Geçiş (5 Sn)",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Bir video veya şarkı bittiğinde 5 saniye geri sayımla sıradaki videoya otomatik geç",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                    }
+                    Switch(
+                        checked = isAutoNextVideo,
+                        onCheckedChange = { prefs.setAutoNextEnabled(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.primary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Videoları Varsayılan Olarak HD (720p) Kalitede Aç Anahtarı
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            this.contentDescription = "Videoları HD Kalitede Aç anahtarı, şu an ${if (isHdPreview) "açık" else "kapalı"}."
+                        }
+                        .clickable {
+                            prefs.setHdPreviewEnabled(!isHdPreview)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Videoları HD (720p) Kalitede Oynat",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Uygulama içi oynatıcıda videoları yüksek çözünürlüklü HD kalitede aç",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                    }
+                    Switch(
+                        checked = isHdPreview,
+                        onCheckedChange = { prefs.setHdPreviewEnabled(it) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = MaterialTheme.colorScheme.primary,
                             checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)

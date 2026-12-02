@@ -1,5 +1,6 @@
 package com.baverelci.accessgrab.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -21,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -37,10 +38,15 @@ import androidx.compose.ui.unit.dp
 fun DownloadCompletedCard(
     title: String,
     format: String,
+    hasActiveSearchList: Boolean = false,
     onOpenFile: () -> Unit,
+    onDismissKeepList: (() -> Unit)? = null,
     onNewMedia: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val dismissLabel = if (hasActiveSearchList) "Tamam (Listede Kal)" else "Yeni Medya"
+    val dismissAction = if (hasActiveSearchList && onDismissKeepList != null) onDismissKeepList else onNewMedia
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)),
@@ -49,15 +55,19 @@ fun DownloadCompletedCard(
             .clickable(onClick = onOpenFile)
             .semantics {
                 this.liveRegion = LiveRegionMode.Polite
-                this.contentDescription = "İndirme tamamlandı! $title, $format."
+                this.contentDescription = if (hasActiveSearchList) {
+                    "İndirme tamamlandı: $title, $format. Arama listeniz aşağıda korunuyor."
+                } else {
+                    "İndirme tamamlandı! $title, $format."
+                }
                 this.role = Role.Button
                 this.customActions = listOf(
                     CustomAccessibilityAction("Kütüphanede Gör") {
                         onOpenFile()
                         true
                     },
-                    CustomAccessibilityAction("Yeni Medya İndir") {
-                        onNewMedia()
+                    CustomAccessibilityAction(dismissLabel) {
+                        dismissAction()
                         true
                     }
                 )
@@ -66,16 +76,16 @@ fun DownloadCompletedCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp)
+                .padding(18.dp)
                 .clearAndSetSemantics { },
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
@@ -99,8 +109,6 @@ fun DownloadCompletedCard(
                 maxLines = 2
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
-
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -116,12 +124,13 @@ fun DownloadCompletedCard(
                 )
 
                 AccessibleButton(
-                    text = "Yeni Medya",
-                    contentDesc = "Yeni bir medya indirmek için sıfırla",
+                    text = dismissLabel,
+                    contentDesc = if (hasActiveSearchList) "Bu bildirimi kapat ve mevcut arama listesinde kal" else "Yeni bir medya indirmek için sıfırla",
+                    icon = if (hasActiveSearchList) Icons.Default.Close else null,
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
-                    onClick = onNewMedia
+                    onClick = dismissAction
                 )
             }
         }

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.baverelci.accessgrab.audio.MusicRecognizerHelper
 import com.baverelci.accessgrab.data.AppLogger
 import com.baverelci.accessgrab.data.PreferencesManager
 import com.baverelci.accessgrab.downloader.DownloadHelper
@@ -18,6 +19,7 @@ import com.baverelci.accessgrab.network.ExtractResponse
 import com.baverelci.accessgrab.network.FeedbackRequest
 import com.baverelci.accessgrab.network.FormatOption
 import com.baverelci.accessgrab.network.LogReportRequest
+import com.baverelci.accessgrab.network.RecognizeRequest
 import com.baverelci.accessgrab.network.SearchRequest
 import com.baverelci.accessgrab.network.SearchResultItem
 import com.baverelci.accessgrab.network.TranscriptResponse
@@ -25,9 +27,11 @@ import com.baverelci.accessgrab.network.UpdateInfo
 import com.baverelci.accessgrab.notification.BackgroundSyncReceiver
 import com.baverelci.accessgrab.notification.DownloadNotificationHelper
 import com.baverelci.accessgrab.notification.UpdateNotificationHelper
+import com.baverelci.accessgrab.player.InAppPlayerManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +65,13 @@ sealed class UiState {
     data class Error(val message: String, val canRetry: Boolean = false) : UiState()
 }
 
+sealed class MusicAssistantState {
+    object Idle : MusicAssistantState()
+    data class Listening(val remainingSeconds: Int) : MusicAssistantState()
+    object Analyzing : MusicAssistantState()
+    data class Error(val message: String) : MusicAssistantState()
+}
+
 data class LastDownloadParams(
     val mediaUrl: String,
     val format: String,
@@ -78,7 +89,7 @@ data class QueuedDownloadItem(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val currentVersionCode: Long = try {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             application.packageManager.getPackageInfo(application.packageName, 0).longVersionCode
         } else {
             @Suppress("DEPRECATION")
@@ -89,15 +100,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val currentVersionName: String = try {
-        application.packageManager.getPackageInfo(application.packageName, 0).versionName ?: "2.0.0"
+        application.packageManager.getPackageInfo(application.packageName, 0).versionName ?: "2.5.0"
     } catch (_: Exception) {
-        "2.0.0"
+        "2.5.0"
     }
 
     var isWaitingForInstallPermission = false
 
     private var lastDownloadParams: LastDownloadParams? = null
     private var activeDownloadJob: Job? = null
+    private var musicAssistantJob: Job? = null
     private val pendingBatchUrls = ArrayDeque<String>()
 
     private val _downloadQueue = MutableStateFlow<List<QueuedDownloadItem>>(emptyList())
@@ -120,6 +132,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow<UiState>(UiState.Idle)
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    // Kalıcı Arama Sonuçları Hafızası: İndirme veya detay ekranından Geri dönüldüğünde aynı listeyi korur!
+    private val _savedSearchState = MutableStateFlow<UiState.SearchResultsReady?>(null)
+    val savedSearchState: StateFlow<UiState.SearchResultsReady?> = _savedSearchState.asStateFlow()
+
+    private val _searchFocusTrigger = MutableStateFlow(0)
+    val searchFocusTrigger: StateFlow<Int> = _searchFocusTrigger.asStateFlow()
+
+    // Müzik Tanıma Asistanı ("Çalan Şarkıyı Bul") Durumu
+    private val _musicAssistantState = MutableStateFlow<MusicAssistantState>(MusicAssistantState.Idle)
+    val musicAssistantState: StateFlow<MusicAssistantState> = _musicAssistantState.asStateFlow()
 
     private val _clipboardDetectedUrl = MutableStateFlow<String?>(null)
     val clipboardDetectedUrl: StateFlow<String?> = _clipboardDetectedUrl.asStateFlow()
@@ -170,18 +193,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _logReportStatusMessage = MutableStateFlow<String?>(null)
     val logReportStatusMessage: StateFlow<String?> = _logReportStatusMessage.asStateFlow()
 
-    // Canlı Duyuru / Mesaj Sistemi (#43)
+    // Canlı Duyuru / Mesaj Sistemi
     private val _activeAnnouncement = MutableStateFlow<AnnouncementInfo?>(null)
     val activeAnnouncement: StateFlow<AnnouncementInfo?> = _activeAnnouncement.asStateFlow()
 
-    // Geliştiriciye Öneri / Mesaj Gönderme (#38)
+    // Geliştiriciye Öneri / Mesaj Gönderme
     private val _isSendingFeedback = MutableStateFlow(false)
     val isSendingFeedback: StateFlow<Boolean> = _isSendingFeedback.asStateFlow()
 
     private val _feedbackStatusMessage = MutableStateFlow<String?>(null)
     val feedbackStatusMessage: StateFlow<String?> = _feedbackStatusMessage.asStateFlow()
 
-    // #60 — Videonun Altyazısını / Konuşma Metnini Okuma Bilgi Kartı
+    // Videonun Altyazısını / Konuşma Metnini Okuma Bilgi Kartı
     private val _activeTranscript = MutableStateFlow<TranscriptResponse?>(null)
     val activeTranscript: StateFlow<TranscriptResponse?> = _activeTranscript.asStateFlow()
 
@@ -246,7 +269,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startBackgroundAnnouncementPolling() {
         viewModelScope.launch {
             while (true) {
-                kotlinx.coroutines.delay(10_000L)
+                delay(10_000L)
                 try {
                     BackgroundSyncReceiver.checkServerNotifications(getApplication(), checkVersion = false)
                 } catch (_: Exception) {}
@@ -275,6 +298,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             prefs.setLastDismissedAnnouncementId(info.id)
         }
         _activeAnnouncement.value = null
+    }
+
+    /**
+     * Müzik Tanıma Asistanı: Ortamda çalan müziği 6 saniye dinler, Shazam motoruyla tanır,
+     * sonuç listesini kalıcı olarak kaydeder ve bulunan şarkıyı doğrudan HD oynatıcıda açar.
+     */
+    fun startMusicRecognitionAssistant(
+        context: Context,
+        onRecognizedPlay: (bestItem: SearchResultItem, allResults: List<SearchResultItem>, fullQuery: String) -> Unit
+    ) {
+        if (_musicAssistantState.value is MusicAssistantState.Listening ||
+            _musicAssistantState.value is MusicAssistantState.Analyzing
+        ) {
+            return
+        }
+
+        InAppPlayerManager.pauseIfPlaying()
+        musicAssistantJob?.cancel()
+        musicAssistantJob = viewModelScope.launch {
+            try {
+                _musicAssistantState.value = MusicAssistantState.Listening(6)
+                // TalkBack tıklama sesinin mikrofona girmemesi için kısa bekleme
+                delay(350L)
+
+                val recResult = MusicRecognizerHelper.recordAmbientSampleBase64(
+                    context = context,
+                    durationSeconds = 6,
+                    onTickSecond = { rem ->
+                        _musicAssistantState.value = MusicAssistantState.Listening(rem)
+                    }
+                )
+
+                if (recResult.isFailure) {
+                    val err = recResult.exceptionOrNull()?.localizedMessage
+                        ?: "Mikrofondan ses kaydedilemedi."
+                    _musicAssistantState.value = MusicAssistantState.Error(err)
+                    return@launch
+                }
+
+                _musicAssistantState.value = MusicAssistantState.Analyzing
+                val base64Audio = recResult.getOrThrow()
+                val response = AccessGrabApi.service.recognizeMusic(
+                    RecognizeRequest(audioBase64 = base64Audio, ext = "m4a")
+                )
+
+                if (response.recognized && (response.bestMatch != null || response.results.isNotEmpty())) {
+                    val best = response.bestMatch ?: response.results.first()
+                    val list = if (response.results.isNotEmpty()) response.results else listOf(best)
+                    val queryTitle = response.fullQuery.ifBlank { best.title }
+
+                    _urlInput.value = queryTitle
+                    val readyState = UiState.SearchResultsReady(
+                        query = queryTitle,
+                        results = list,
+                        canLoadMore = true,
+                        isLoadingMore = false
+                    )
+                    _savedSearchState.value = readyState
+                    _uiState.value = readyState
+                    _musicAssistantState.value = MusicAssistantState.Idle
+
+                    AppLogger.log("MUSIC_ASSIST_OK", "Şarkı tanındı: $queryTitle")
+                    onRecognizedPlay(best, list, queryTitle)
+                } else {
+                    val msg = response.message?.takeIf { it.isNotBlank() }
+                        ?: "Çalan müzik tanınamadı. Lütfen telefonu müziğin kaynağına yaklaştırıp tekrar deneyin."
+                    _musicAssistantState.value = MusicAssistantState.Error(msg)
+                }
+            } catch (_: CancellationException) {
+                MusicRecognizerHelper.cancelActiveRecording()
+                _musicAssistantState.value = MusicAssistantState.Idle
+            } catch (e: Exception) {
+                MusicRecognizerHelper.cancelActiveRecording()
+                _musicAssistantState.value = MusicAssistantState.Error(
+                    "Müzik tanıma servisine ulaşılamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
+                )
+            }
+        }
+    }
+
+    fun cancelMusicRecognitionAssistant() {
+        MusicRecognizerHelper.cancelActiveRecording()
+        musicAssistantJob?.cancel()
+        musicAssistantJob = null
+        _musicAssistantState.value = MusicAssistantState.Idle
+    }
+
+    fun dismissMusicAssistantError() {
+        if (_musicAssistantState.value is MusicAssistantState.Error) {
+            _musicAssistantState.value = MusicAssistantState.Idle
+        }
     }
 
     fun sendUserFeedback(senderName: String, message: String, onSuccess: () -> Unit = {}) {
@@ -309,9 +423,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun shareApp(context: Context) {
         try {
             val shareText = buildString {
-                appendLine("AccessGrab — Reklamsız, ultra hızlı sosyal medya video ve MP3 ses indiricisi & dahili medya oynatıcısı!")
+                appendLine("AccessGrab — Reklamsız, %100 erişilebilir sosyal medya video ve MP3 ses indiricisi & müzik tanıma asistanı!")
                 appendLine()
-                appendLine("YouTube, Instagram, TikTok, X (Twitter) ve Facebook üzerinden kelimeyle veya sesle arama yapabilir, videoları indirmeden pencerede izleyebilir, MP4 video veya MP3 ses olarak indirebilir, şarkılardan 30 sn zil sesi kesebilir ve ekran kapalıyken bile dinleyebilirsiniz.")
+                appendLine("YouTube, Instagram, TikTok, X (Twitter), Facebook, SoundCloud, Pinterest, Reddit, Threads, Dailymotion, Vimeo ve Twitch üzerinden HD video izleyebilir, çalan şarkıyı tek dokunuşla bulup açabilir ve MP4/MP3 olarak indirebilirsiniz.")
                 appendLine()
                 appendLine("Doğrudan APK İndirme Bağlantısı (Her zaman en güncel sürüm):")
                 appendLine("https://baverelci.com.tr/AccessGrab.apk")
@@ -335,14 +449,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onUrlChanged(newUrl: String) {
         _urlInput.value = newUrl
-        if (_uiState.value !is UiState.Idle && _uiState.value !is UiState.Loading) {
-            _uiState.value = UiState.Idle
+        if (_uiState.value is UiState.Error) {
+            _uiState.value = _savedSearchState.value ?: UiState.Idle
         }
     }
 
     fun clearInput() {
         _urlInput.value = ""
-        _uiState.value = UiState.Idle
+        if (_uiState.value !is UiState.SearchResultsReady && _uiState.value !is UiState.Downloading) {
+            _uiState.value = _savedSearchState.value ?: UiState.Idle
+        }
+    }
+
+    /**
+     * Detaylı kalite seçimi veya tamamlanan indirme ekranından tek dokunuşla (veya Geri tuşuyla)
+     * önceki arama sonuçları listesine (ör. 8 şarkılık listeye) geri döner!
+     */
+    fun returnToSavedSearch(): Boolean {
+        val saved = _savedSearchState.value ?: return false
+        _uiState.value = saved
+        _searchFocusTrigger.value += 1
+        return true
+    }
+
+    fun dismissDownloadBannerKeepList() {
+        val saved = _savedSearchState.value
+        if (saved != null) {
+            _uiState.value = saved
+            _searchFocusTrigger.value += 1
+        } else {
+            _uiState.value = UiState.Idle
+        }
+    }
+
+    fun clearSavedSearch() {
+        _savedSearchState.value = null
+        if (_uiState.value is UiState.SearchResultsReady) {
+            _uiState.value = UiState.Idle
+        }
     }
 
     fun handleSharedText(sharedText: String?) {
@@ -350,7 +494,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val extractedUrl = extractUrlFromText(sharedText)
         if (extractedUrl != null) {
             _urlInput.value = extractedUrl
-            _currentTab.value = 0 // İndirme sekmesine geç
+            _currentTab.value = 0
             fetchMediaInfo(extractedUrl)
         } else {
             _uiState.value = UiState.Error("Paylaşılan metin içinde geçerli bir bağlantı bulunamadı.")
@@ -393,7 +537,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val allUrls = extractAllUrlsFromText(rawUrl)
 
-        // Eğer girilen metin bir URL değilse (http/https içermiyorsa) doğrudan kelimeyle arama yap
         if (allUrls.isEmpty() && !rawUrl.startsWith("http://", ignoreCase = true) && !rawUrl.startsWith("https://", ignoreCase = true)) {
             searchMediaByQuery(rawUrl)
             return
@@ -401,7 +544,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val cleanUrl = allUrls.firstOrNull() ?: rawUrl
 
-        // #58 — Eğer girilen bağlantı bir YouTube Oynatma Listesi (Playlist) ise tüm listeyi çözümle
         if (cleanUrl.contains("youtube.com/playlist", ignoreCase = true) ||
             ((cleanUrl.contains("youtube.com", ignoreCase = true) || cleanUrl.contains("youtu.be", ignoreCase = true)) &&
                 cleanUrl.contains("list=", ignoreCase = true) && !cleanUrl.contains("watch?v=", ignoreCase = true))
@@ -410,7 +552,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // Kullanıcı birden fazla linki aynı anda yapıştırdıysa kalanları toplu indirme kuyruğuna hazırla
         pendingBatchUrls.clear()
         if (allUrls.size > 1) {
             allUrls.drop(1).forEach { pendingBatchUrls.addLast(it) }
@@ -426,7 +567,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AppLogger.log("EXTRACT_OK", "Medya bulundu: [${response.platform}] ${response.title} (${response.durationFormatted})")
                 _uiState.value = UiState.MediaReady(response)
 
-                // Otomatik hızlı indirme kontrolü
                 val defFormat = prefs.defaultFormat.value
                 if (defFormat == "mp4" || defFormat == "mp3") {
                     val app = getApplication<Application>()
@@ -451,12 +591,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (response.results.isEmpty()) {
                     _uiState.value = UiState.Error("Oynatma listesinde açık video bulunamadı.")
                 } else {
-                    _uiState.value = UiState.SearchResultsReady(
+                    val ready = UiState.SearchResultsReady(
                         query = response.query,
                         results = response.results,
                         canLoadMore = false,
                         isLoadingMore = false
                     )
+                    _savedSearchState.value = ready
+                    _uiState.value = ready
+                    _searchFocusTrigger.value += 1
                 }
             } catch (e: Exception) {
                 val errorMsg = e.localizedMessage ?: "Oynatma listesi alınamadı."
@@ -465,9 +608,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * #73 — Popüler Müzikler ve Günün Trendlerini Tek Dokunuşla Listele
-     */
     fun loadTrendingMusic() {
         _uiState.value = UiState.Loading("Günün Trendleri ve Popüler Müzikler getiriliyor…")
         viewModelScope.launch {
@@ -478,12 +618,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (response.results.isEmpty()) {
                     _uiState.value = UiState.Error("Popüler müzik listesi şu an alınamadı.")
                 } else {
-                    _uiState.value = UiState.SearchResultsReady(
+                    val ready = UiState.SearchResultsReady(
                         query = "Günün Trendleri ve Popüler Müzikler",
                         results = response.results,
                         canLoadMore = false,
                         isLoadingMore = false
                     )
+                    _savedSearchState.value = ready
+                    _uiState.value = ready
+                    _searchFocusTrigger.value += 1
                 }
             } catch (e: Exception) {
                 _uiState.value = UiState.Error("Trend listesi alınamadı: ${e.localizedMessage}", canRetry = true)
@@ -491,11 +634,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * #58 — Oynatma Listesindeki veya Arama Sonuçlarındaki Tüm Medyaları Sırayla Toplu İndir
-     */
     fun downloadAllCurrentResults(context: Context, format: String, quality: String) {
-        val currentState = _uiState.value as? UiState.SearchResultsReady ?: return
+        val currentState = (_uiState.value as? UiState.SearchResultsReady) ?: _savedSearchState.value ?: return
         val items = currentState.results
         if (items.isEmpty()) return
 
@@ -530,12 +670,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value = UiState.Error("\"$query\" için sonuç bulunamadı. Lütfen farklı bir kelime deneyin.")
                 } else {
                     AppLogger.log("SEARCH_OK", "${response.results.size} sonuç bulundu ($query)")
-                    _uiState.value = UiState.SearchResultsReady(
+                    val ready = UiState.SearchResultsReady(
                         query = query,
                         results = response.results,
                         canLoadMore = response.results.size >= 8,
                         isLoadingMore = false
                     )
+                    _savedSearchState.value = ready
+                    _uiState.value = ready
+                    _searchFocusTrigger.value += 1
                 }
             } catch (e: Exception) {
                 AppLogger.log("SEARCH_ERR", "Arama hatası ($query)", e)
@@ -545,30 +688,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Arama sonuçlarında "Daha Fazla Sonuç Getir" (#17): 20 sonuca kadar genişletir.
-     */
     fun loadMoreSearchResults() {
-        val currentState = _uiState.value as? UiState.SearchResultsReady ?: return
+        val currentState = (_uiState.value as? UiState.SearchResultsReady) ?: _savedSearchState.value ?: return
         if (currentState.isLoadingMore || !currentState.canLoadMore) return
 
-        _uiState.value = currentState.copy(isLoadingMore = true)
+        val loadingMoreState = currentState.copy(isLoadingMore = true)
+        _savedSearchState.value = loadingMoreState
+        if (_uiState.value is UiState.SearchResultsReady) {
+            _uiState.value = loadingMoreState
+        }
         AppLogger.log("SEARCH_MORE", "Daha fazla sonuç getiriliyor: ${currentState.query}")
 
         viewModelScope.launch {
             try {
                 val response = AccessGrabApi.service.searchMedia(SearchRequest(query = currentState.query, limit = 20))
                 val mergedResults = if (response.results.isNotEmpty()) response.results else currentState.results
-                _uiState.value = UiState.SearchResultsReady(
+                val updated = UiState.SearchResultsReady(
                     query = currentState.query,
                     results = mergedResults,
                     canLoadMore = false,
                     isLoadingMore = false
                 )
+                _savedSearchState.value = updated
+                if (_uiState.value is UiState.SearchResultsReady) {
+                    _uiState.value = updated
+                }
                 _queueFeedbackMessage.value = "\"${currentState.query}\" için toplam ${mergedResults.size} arama sonucu listelendi."
             } catch (e: Exception) {
                 AppLogger.log("SEARCH_MORE_ERR", "Daha fazla sonuç getirilemedi (${currentState.query})", e)
-                _uiState.value = currentState.copy(isLoadingMore = false)
+                val reverted = currentState.copy(isLoadingMore = false)
+                _savedSearchState.value = reverted
+                if (_uiState.value is UiState.SearchResultsReady) {
+                    _uiState.value = reverted
+                }
                 _queueFeedbackMessage.value = "Daha fazla sonuç yüklenemedi."
             }
         }
@@ -607,7 +759,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val appContext = getApplication<Application>().applicationContext
 
-        // Eğer kullanıcı tek seferde birden fazla URL yapıştırdıysa kalan URL'leri arka planda çözüp kuyruğa ekle
         if (pendingBatchUrls.isNotEmpty()) {
             val batchUrls = pendingBatchUrls.toList()
             pendingBatchUrls.clear()
@@ -630,7 +781,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Eğer halihazırda aktif bir indirme sürüyorsa yeni isteği kuyruğa ekle
         if (activeDownloadJob?.isActive == true) {
             val queuedItem = QueuedDownloadItem(mediaUrl, format, title, quality)
             _downloadQueue.value = _downloadQueue.value + queuedItem
@@ -651,7 +801,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastDownloadParams = LastDownloadParams(mediaUrl, format, title, quality)
         val formatLabel = if (!quality.isNullOrBlank()) "${format.uppercase()} ($quality)" else format.uppercase()
 
-        // İndirme geçmişine kaydet (#71)
         prefs.addWatchOrDownloadHistory(title = title, url = mediaUrl, actionType = "İndirildi ($formatLabel)")
 
         _uiState.value = UiState.Downloading(
@@ -716,7 +865,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         format = formatLabel
                     )
 
-                    // Kuyrukta bekleyen başka medya varsa otomatik olarak sıradakine geç
                     val currentQueue = _downloadQueue.value
                     if (currentQueue.isNotEmpty()) {
                         val nextItem = currentQueue.first()
@@ -747,9 +895,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Aktif indirmeyi iptal eder. Kuyrukta bekleyen başka medya varsa sıradakine geçer.
-     */
     fun cancelActiveDownload() {
         val appContext = getApplication<Application>().applicationContext
         DownloadHelper.cancelCurrentCall()
@@ -764,14 +909,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _queueFeedbackMessage.value = "Mevcut indirme iptal edildi. Sıradakine geçiliyor: ${nextItem.title}"
             executeDownloadItem(appContext, nextItem)
         } else {
-            _uiState.value = UiState.Idle
+            _uiState.value = _savedSearchState.value ?: UiState.Idle
             _queueFeedbackMessage.value = "İndirme iptal edildi."
         }
     }
 
-    /**
-     * Hem aktif indirmeyi hem de kuyrukta bekleyen tüm medyaları iptal eder.
-     */
     fun clearQueueAndCancelAll() {
         val appContext = getApplication<Application>().applicationContext
         pendingBatchUrls.clear()
@@ -780,13 +922,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeDownloadJob?.cancel()
         activeDownloadJob = null
         DownloadNotificationHelper.cancelProgressNotification(appContext)
-        _uiState.value = UiState.Idle
+        _uiState.value = _savedSearchState.value ?: UiState.Idle
         _queueFeedbackMessage.value = "Aktif indirme ve tüm kuyruk iptal edildi."
     }
 
-    /**
-     * Akıllı Yeniden Deneme (Smart Retry)
-     */
     fun retryLastAction(context: Context) {
         val params = lastDownloadParams
         if (params != null) {
@@ -810,12 +949,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetState() {
+        _savedSearchState.value = null
         _uiState.value = UiState.Idle
     }
 
-    /**
-     * Uygulama içi güncelleme kontrolü
-     */
     fun checkForUpdates(isManual: Boolean) {
         if (!isManual && !prefs.isAutoUpdateEnabled.value) return
 
@@ -837,7 +974,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _updateInfo.value = info
                     _updateStatusMessage.value = "Yeni sürüm mevcut: v${info.latestVersionName}. Güncelleme özellikleri: ${info.changelog}"
 
-                    // Hoş melodili bildirim gönder
                     val app = getApplication<Application>()
                     if ((isManual || prefs.isAutoUpdateEnabled.value) && prefs.getLastNotifiedVersionCode() < info.latestVersionCode) {
                         prefs.setLastNotifiedVersionCode(info.latestVersionCode)
@@ -879,9 +1015,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _updateErrorMessage.value = null
     }
 
-    /**
-     * Cihaz ve uygulama hata/tanılama kayıtlarını geliştirici sunucusuna gönderir.
-     */
     fun sendDiagnosticLogs(userNote: String? = null) {
         if (_isSendingLogs.value) return
         _isSendingLogs.value = true
@@ -935,16 +1068,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun isSupportedPlatform(url: String): Boolean {
         val u = url.lowercase()
         return u.contains("instagram.com") ||
-                u.contains("instagr.am") ||
-                u.contains("tiktok.com") ||
-                u.contains("youtube.com") ||
-                u.contains("youtu.be") ||
-                u.contains("twitter.com") ||
-                u.contains("x.com") ||
-                u.contains("t.co/") ||
-                u.contains("fxtwitter.com") ||
-                u.contains("vxtwitter.com") ||
-                u.contains("facebook.com") ||
-                u.contains("fb.watch")
+            u.contains("instagr.am") ||
+            u.contains("tiktok.com") ||
+            u.contains("youtube.com") ||
+            u.contains("youtu.be") ||
+            u.contains("twitter.com") ||
+            u.contains("x.com") ||
+            u.contains("t.co/") ||
+            u.contains("fxtwitter.com") ||
+            u.contains("vxtwitter.com") ||
+            u.contains("facebook.com") ||
+            u.contains("fb.watch") ||
+            u.contains("fb.com") ||
+            u.contains("soundcloud.com") ||
+            u.contains("snd.sc") ||
+            u.contains("pinterest.") ||
+            u.contains("pin.it") ||
+            u.contains("reddit.com") ||
+            u.contains("redd.it") ||
+            u.contains("v.redd.it") ||
+            u.contains("threads.net") ||
+            u.contains("threads.com") ||
+            u.contains("dailymotion.com") ||
+            u.contains("dai.ly") ||
+            u.contains("vimeo.com") ||
+            u.contains("twitch.tv")
     }
 }

@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Mimari-MVVM-success?style=for-the-badge" alt="MVVM" />
   <img src="https://img.shields.io/badge/TalkBack-%25100%20Eri%C5%9Fibillik-00C853?style=for-the-badge" alt="TalkBack" />
   <img src="https://img.shields.io/badge/Lisans-GPLv3-blue?style=for-the-badge" alt="Lisans GPLv3" />
-  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.2.4-orange?style=for-the-badge" alt="Version" />
+  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.5.0-orange?style=for-the-badge" alt="Version" />
 </p>
 
 ---
@@ -27,11 +27,12 @@ Uygulama; medya indirme süreçlerini, canlı ilerleme durumlarını ve dosya y�
 
 ---
 
-## 🚀 Öne Çıkan Özellikler (v2.2.4)
+## 🚀 Öne Çıkan Özellikler (v2.5.0)
 
-- **Çoklu Platform Desteği:** YouTube (Video, Shorts, Müzik, Oynatma Listesi), Instagram (**Hikayeler / Stories**, Öne Çıkanlar / Highlights, Reels, Gönderiler ve `/share/` bağlantıları), TikTok (Filigransız HD), X / Twitter (Video, GIF ve `t.co` kısa linkler) ve Facebook videolarını tek dokunuşla MP4 veya MP3 olarak indirme.
-- **Uygulama İçi Kelimeyle & Sesle Arama + Günün Trendleri:** Uygulamadan çıkmadan şarkı/video arama, mikrofonla sesli arama ve **Günün Trendleri** listesi.
-- **Doğrudan Görüntülü Video Oynatıcı Penceresi:** Arama sonuçlarında veya Kütüphane'de bir medyaya dokunulduğunda anında açılan görüntülü oynatıcı penceresi; `10 sn` ileri/geri sarma, oynatma hızı (`1x` – `2x`), **`%200` Ses Güçlendirici (`LoudnessEnhancer`)**, yarıda kalan videoya kaldığı saniyeden devam etme ve pencere içinden doğrudan MP4/MP3 indirme.
+- **12 Çoklu Platform Desteği:** YouTube (Video, Shorts, Müzik, Oynatma Listesi), Instagram (Hikayeler / Stories, Öne Çıkanlar / Highlights, Reels, Gönderiler), TikTok (Filigransız HD), X / Twitter (Video, GIF, `t.co`), Facebook, SoundCloud, Pinterest (`pin.it`), Reddit (`v.redd.it`), Threads, Dailymotion, Vimeo ve Twitch kliplerini tek dokunuşla MP4 veya MP3 olarak indirme.
+- **Uygulama İçi Müzik Tanıma Asistanı ("Çalan Şarkıyı Bul"):** Ortamda duyduğunuz bir müziği tek dokunuşla 6 saniye dinleyerek şarkıyı ve sanatçıyı tanıyan, doğrudan HD oynatıcıda açan ve indirme listesini hazırlayan akıllı müzik asistanı.
+- **Kalıcı Arama Sonuç Listesi & Geri Tuşu Koruması:** Kelimeyle veya sesle arattığınız şarkılardan birini MP3 veya video olarak indirdiğinizde arama listeniz kaybolmaz; detay ekranından Geri tuşuyla tekrar yazmadan aynı listeye dönebilirsiniz.
+- **720p HD Tam Ekran Video Oynatıcı & 5 Sn Otomatik Geçiş:** YouTube tarzı **Tam Ekrana Geç** modu, **Önceki / Sonraki Video** geçişi, video bittiğinde **5 saniyede sıradaki videoya otomatik geçiş**, `10 sn` ileri/geri sarma, oynatma hızı (`1x` – `2x`) ve **`%200` Ses Güçlendirici (`LoudnessEnhancer`)**.
 - **30 Saniye Zil Sesi Kesici & Ses Atama:** Şarkının o an çaldığı saniyeden itibaren 30 saniyelik kesit alıp doğrudan telefon **Zil Sesi**, **Alarm Sesi** veya **Bildirim Sesi** yapabilme ve tek dokunuşla eski zil sesine dönebilme.
 - **YouTube Oynatma Listesi (Playlist) Toplu İndirme & Çoklu Kuyruk:** Tüm oynatma listesini veya arama sonuçlarını tek dokunuşla sırayla toplu MP3/MP4 indirme.
 - **Videonun Konuşma Metnini / Altyazısını Okuma:** Videodaki konuşma metnini ve altyazıları erişilebilir bilgi kartında okuma ve panoya kopyalama.
@@ -101,7 +102,7 @@ Projeyi kendi bilgisayarınızda derlemek için:
 
 Uygulamayı doğrudan cihazınıza kurup denemek için kalıcı indirme bağlantıları:
 
-- 👉 **[AccessGrab v2.2.4 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
+- 👉 **[AccessGrab v2.5.0 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
 - 🌐 **[AccessGrab İndirme Sayfası](https://baverelci.com.tr/accessgrab/indir)**
 - 📦 **[GitHub Releases En Son Sürüm APK](https://github.com/bawer-elci/AccessGrab/releases/latest/download/AccessGrab.apk)**
 

@@ -1,0 +1,4 @@
+• Music Recognition Assistant: Listens to ambient music, identifies the song, and opens it in HD player.
+• Persistent Search Results: Search list stays intact during downloads and when pressing Back.
+• 720p HD Fullscreen Player, Previous/Next video, and 5-second auto-advance on completion.
+• Added SoundCloud, Pinterest, Reddit, Threads, Dailymotion, Vimeo, and Twitch support (12 platforms).

@@ -53,6 +53,18 @@ interface AccessGrabService {
         @Body request: ExtractRequest,
         @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
     ): TranscriptResponse
+
+    @POST("api/recognize")
+    suspend fun recognizeMusic(
+        @Body request: RecognizeRequest,
+        @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
+    ): RecognizeResponse
+
+    @POST("api/related")
+    suspend fun getRelatedVideos(
+        @Body request: RelatedRequest,
+        @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
+    ): SearchResponse
 }
 
 object AccessGrabApi {
@@ -61,14 +73,14 @@ object AccessGrabApi {
 
     private val okHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            level = HttpLoggingInterceptor.Level.BASIC
         }
 
         OkHttpClient.Builder()
             .addInterceptor(logging)
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .build()
     }
 
@@ -90,8 +102,11 @@ object AccessGrabApi {
         return "${BASE_URL}api/download?url=$encodedUrl&format=$format$qualityParam&key=$API_KEY"
     }
 
-    fun buildPreviewUrl(mediaUrl: String): String {
+    fun buildPreviewUrl(mediaUrl: String, quality: String = "hd", nextUrl: String? = null): String {
         val encodedUrl = java.net.URLEncoder.encode(mediaUrl, "UTF-8")
-        return "${BASE_URL}api/preview?url=$encodedUrl&key=$API_KEY"
+        val nextParam = if (!nextUrl.isNullOrBlank()) {
+            "&next_url=" + java.net.URLEncoder.encode(nextUrl, "UTF-8")
+        } else ""
+        return "${BASE_URL}api/preview?url=$encodedUrl&quality=$quality$nextParam&key=$API_KEY"
     }
 }
