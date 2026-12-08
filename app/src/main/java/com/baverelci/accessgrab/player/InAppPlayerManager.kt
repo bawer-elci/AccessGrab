@@ -7,6 +7,8 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.MediaPlayer
 import android.media.PlaybackParams
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -17,6 +19,7 @@ import com.baverelci.accessgrab.data.AppLogger
 import com.baverelci.accessgrab.data.DownloadedMediaFile
 import com.baverelci.accessgrab.data.PreferencesManager
 import com.baverelci.accessgrab.network.AccessGrabApi
+import com.baverelci.accessgrab.network.RadioStationItem
 import com.baverelci.accessgrab.network.RelatedRequest
 import com.baverelci.accessgrab.network.SearchResultItem
 import com.baverelci.accessgrab.notification.PlayerNotificationHelper
@@ -31,17 +34,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.random.Random
+
+enum class SoundProfile(val label: String) {
+    NORMAL("Normal"),
+    BASS_BOOST("Güçlü Bas"),
+    CLEAR_VOICE("Net Konuşma"),
+    ACOUSTIC("Akustik & Konser")
+}
 
 data class PlayerState(
     val currentFile: DownloadedMediaFile? = null,
     val isRemotePreview: Boolean = false,
     val remoteMediaUrl: String? = null,
+    val isLiveRadio: Boolean = false,
+    val rawRadioStreamUrl: String? = null,
+    val radioSubtitle: String = "",
     val isBuffering: Boolean = false,
     val isPlaying: Boolean = false,
     val currentPositionMs: Int = 0,
     val durationMs: Int = 0,
     val playbackSpeed: Float = 1.0f,
     val volumeBoostPercent: Int = 100,
+    val soundProfile: SoundProfile = SoundProfile.NORMAL,
+    val isRepeatOne: Boolean = false,
+    val isShuffleEnabled: Boolean = false,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val isFullscreen: Boolean = false,
@@ -54,7 +71,7 @@ data class PlayerState(
 ) {
     val isActive: Boolean get() = currentFile != null
     val formattedPosition: String get() = formatTimeMs(currentPositionMs)
-    val formattedDuration: String get() = formatTimeMs(durationMs)
+    val formattedDuration: String get() = if (isLiveRadio) "CANLI" else formatTimeMs(durationMs)
     val formattedSpeed: String get() = if (playbackSpeed % 1.0f == 0f) "${playbackSpeed.toInt()}x" else "${playbackSpeed}x"
     val formattedBoost: String get() = when (volumeBoostPercent) {
         150 -> "%150 Yüksek Ses"
@@ -77,6 +94,8 @@ object InAppPlayerManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var mediaPlayer: MediaPlayer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var bassBoostEffect: BassBoost? = null
+    private var equalizerEffect: Equalizer? = null
     private var mediaSession: MediaSession? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -90,6 +109,8 @@ object InAppPlayerManager {
     private var playlist: List<DownloadedMediaFile> = emptyList()
     private var remoteQueue: List<SearchResultItem> = emptyList()
     private var remoteIndex: Int = 0
+    private var radioQueue: List<RadioStationItem> = emptyList()
+    private var radioIndex: Int = 0
 
     private var appContext: Context? = null
     private var prefsManager: PreferencesManager? = null
@@ -99,6 +120,7 @@ object InAppPlayerManager {
 
     private val availableSpeeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
     private val availableBoosts = listOf(100, 150, 200)
+    private val availableProfiles = SoundProfile.entries
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -125,7 +147,9 @@ object InAppPlayerManager {
     fun attachSurfaceHolder(holder: SurfaceHolder?) {
         activeSurfaceHolder = holder
         try {
-            mediaPlayer?.setDisplay(holder)
+            if (!_state.value.isLiveRadio && _state.value.currentFile?.isAudio == false) {
+                mediaPlayer?.setDisplay(holder)
+            }
         } catch (_: Exception) {}
     }
 
@@ -139,17 +163,45 @@ object InAppPlayerManager {
     }
 
     fun setFullscreen(fullscreen: Boolean) {
-        if (_state.value.isActive) {
+        if (_state.value.isActive && !_state.value.isLiveRadio) {
             _state.value = _state.value.copy(isFullscreen = fullscreen)
         }
     }
 
     fun toggleFullscreen(): Boolean {
+        if (_state.value.isLiveRadio) return false
         val next = !_state.value.isFullscreen
         if (_state.value.isActive) {
             _state.value = _state.value.copy(isFullscreen = next)
         }
         return next
+    }
+
+    fun toggleRepeatOne(): Boolean {
+        val next = !_state.value.isRepeatOne
+        _state.value = _state.value.copy(isRepeatOne = next)
+        try {
+            if (!_state.value.isLiveRadio) {
+                mediaPlayer?.isLooping = next
+            }
+        } catch (_: Exception) {}
+        return next
+    }
+
+    fun toggleShuffle(): Boolean {
+        val next = !_state.value.isShuffleEnabled
+        _state.value = _state.value.copy(isShuffleEnabled = next)
+        refreshQueueFlags()
+        return next
+    }
+
+    fun cycleSoundProfile(): SoundProfile {
+        val cur = _state.value.soundProfile
+        val idx = availableProfiles.indexOf(cur)
+        val nextProfile = availableProfiles[(idx + 1) % availableProfiles.size]
+        _state.value = _state.value.copy(soundProfile = nextProfile)
+        mediaPlayer?.let { applyAudioEffectsToPlayer(it, _state.value.volumeBoostPercent, nextProfile) }
+        return nextProfile
     }
 
     fun pauseIfPlaying() {
@@ -161,10 +213,127 @@ object InAppPlayerManager {
     }
 
     /**
-     * Canlı oynatmada HD (720p) ve SD (360p) kalitesi arasında kaldığı saniyeyi koruyarak geçiş yapar.
+     * #12 & #20 — AccessGrab Canlı Radyo Oynatıcı:
+     * Ulusal, yerel ve dünya radyo istasyonlarını ekran kapalıyken bile kesintisiz çalar.
      */
+    fun playLiveRadio(
+        station: RadioStationItem,
+        stationList: List<RadioStationItem> = emptyList(),
+        context: Context,
+        prefs: PreferencesManager? = null
+    ) {
+        appContext = context.applicationContext
+        if (prefs != null) prefsManager = prefs
+        else if (prefsManager == null) prefsManager = PreferencesManager(context.applicationContext)
+
+        if (stationList.isNotEmpty()) {
+            val idx = stationList.indexOfFirst { it.streamUrl == station.streamUrl }
+            if (idx >= 0) {
+                radioQueue = stationList
+                radioIndex = idx
+            } else {
+                radioQueue = listOf(station) + stationList
+                radioIndex = 0
+            }
+        } else if (radioQueue.isEmpty()) {
+            radioQueue = listOf(station)
+            radioIndex = 0
+        } else {
+            val idx = radioQueue.indexOfFirst { it.streamUrl == station.streamUrl }
+            if (idx >= 0) {
+                radioIndex = idx
+            } else {
+                radioQueue = listOf(station) + radioQueue
+                radioIndex = 0
+            }
+        }
+
+        cancelAutoNextCountdown()
+        saveCurrentPositionIfApplicable()
+        stopInternal()
+
+        val proxyStreamUrl = AccessGrabApi.buildRadioStreamUrl(station.streamUrl)
+        val radioFileItem = DownloadedMediaFile(
+            file = File(context.cacheDir, "AccessGrab_Canli_Radyo.mp3"),
+            name = station.name,
+            sizeBytes = 0L,
+            formattedSize = "Canlı Radyo",
+            lastModified = System.currentTimeMillis(),
+            formattedDate = station.city,
+            isAudio = true,
+            extension = "CANLI RADYO"
+        )
+
+        val currentBoost = _state.value.volumeBoostPercent
+        val currentProfile = _state.value.soundProfile
+
+        _state.value = PlayerState(
+            currentFile = radioFileItem,
+            isRemotePreview = true,
+            remoteMediaUrl = null,
+            isLiveRadio = true,
+            rawRadioStreamUrl = station.streamUrl,
+            radioSubtitle = "${station.genre} • ${station.city}",
+            isBuffering = true,
+            isPlaying = false,
+            currentPositionMs = 0,
+            durationMs = 0,
+            playbackSpeed = 1.0f,
+            volumeBoostPercent = currentBoost,
+            soundProfile = currentProfile,
+            isRepeatOne = false,
+            isShuffleEnabled = false,
+            isFullscreen = false,
+            hasPrevious = radioIndex > 0,
+            hasNext = radioIndex + 1 < radioQueue.size,
+            nextTitle = radioQueue.getOrNull(radioIndex + 1)?.name,
+            queuePositionText = if (radioQueue.size > 1) "${radioIndex + 1} / ${radioQueue.size}" else ""
+        )
+
+        requestAudioFocus()
+        ensureMediaSession("Radyo: ${station.name}")
+
+        try {
+            val mp = MediaPlayer().apply {
+                try {
+                    setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                } catch (_: Exception) {}
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                setDataSource(proxyStreamUrl)
+                setOnPreparedListener { player ->
+                    applyAudioEffectsToPlayer(player, _state.value.volumeBoostPercent, _state.value.soundProfile)
+                    player.start()
+                    _state.value = _state.value.copy(
+                        isBuffering = false,
+                        isPlaying = true
+                    )
+                    refreshQueueFlags()
+                    updateNotification()
+                    startProgressTicker()
+                }
+                setOnErrorListener { _, what, extra ->
+                    AppLogger.log("RADIO_ERR", "Radyo yayını açılamadı: ${station.name} (what=$what, extra=$extra)")
+                    stop()
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+            AppLogger.log("RADIO_START", "Canlı radyo başlatıldı: ${station.name}")
+        } catch (e: Exception) {
+            AppLogger.log("RADIO_ERR", "Canlı radyo hatası: ${station.name}", e)
+            stop()
+        }
+    }
+
     fun toggleHdQuality(): Boolean {
         val currentState = _state.value
+        if (currentState.isLiveRadio) return currentState.isHdQuality
         val nextHd = !currentState.isHdQuality
         prefsManager?.setHdPreviewEnabled(nextHd)
         _state.value = currentState.copy(isHdQuality = nextHd)
@@ -189,10 +358,6 @@ object InAppPlayerManager {
         return nextHd
     }
 
-    /**
-     * Arama sonuçlarında, Trendler'de, Oynatma Listelerinde veya tekil bağlantılarda
-     * HD görüntülü + sesli oynatıcıyı açar; Önceki/Sonraki video ve 5 sn otomatik geçiş kuyruğunu kurar.
-     */
     fun playRemotePreview(
         title: String,
         mediaUrl: String,
@@ -255,7 +420,6 @@ object InAppPlayerManager {
             keepFullscreen = _state.value.isFullscreen
         )
 
-        // Kuyrukta tek video varsa veya son videoya gelindiyse YouTube'daki gibi arka planda ilgili sonraki videoları hazırla
         if (remoteQueue.size <= 1 || remoteIndex >= remoteQueue.size - 1) {
             fetchAndAppendRelatedVideos(mediaUrl = mediaUrl, title = title, author = author)
         }
@@ -272,7 +436,7 @@ object InAppPlayerManager {
                         RelatedRequest(url = mediaUrl, title = title, author = author, limit = 8)
                     )
                 }
-                if (response.results.isNotEmpty() && _state.value.isRemotePreview) {
+                if (response.results.isNotEmpty() && _state.value.isRemotePreview && !_state.value.isLiveRadio) {
                     val existingUrls = remoteQueue.map { it.url }.toHashSet()
                     val fresh = response.results.filterNot { existingUrls.contains(it.url) }
                     if (fresh.isNotEmpty()) {
@@ -287,10 +451,21 @@ object InAppPlayerManager {
     private fun refreshQueueFlags() {
         val s = _state.value
         if (!s.isActive) return
-        if (s.isRemotePreview) {
-            val hasPrev = remoteIndex > 0
-            val hasNxt = remoteIndex + 1 < remoteQueue.size
-            val nxtTitle = remoteQueue.getOrNull(remoteIndex + 1)?.title
+        if (s.isLiveRadio) {
+            val hasPrev = radioIndex > 0
+            val hasNxt = radioIndex + 1 < radioQueue.size
+            val nxtTitle = radioQueue.getOrNull(radioIndex + 1)?.name
+            val posTxt = if (radioQueue.size > 1) "${radioIndex + 1} / ${radioQueue.size}" else ""
+            _state.value = s.copy(
+                hasPrevious = hasPrev,
+                hasNext = hasNxt,
+                nextTitle = nxtTitle,
+                queuePositionText = posTxt
+            )
+        } else if (s.isRemotePreview) {
+            val hasPrev = remoteIndex > 0 || (s.isShuffleEnabled && remoteQueue.size > 1)
+            val hasNxt = remoteIndex + 1 < remoteQueue.size || (s.isShuffleEnabled && remoteQueue.size > 1)
+            val nxtTitle = if (s.isShuffleEnabled && remoteQueue.size > 1) "Karışık Sıradaki" else remoteQueue.getOrNull(remoteIndex + 1)?.title
             val posTxt = if (remoteQueue.size > 1) "${remoteIndex + 1} / ${remoteQueue.size}" else ""
             _state.value = s.copy(
                 hasPrevious = hasPrev,
@@ -301,9 +476,9 @@ object InAppPlayerManager {
         } else {
             val currentPath = s.currentFile?.file?.absolutePath
             val idx = if (currentPath != null) playlist.indexOfFirst { it.file.absolutePath == currentPath } else -1
-            val hasPrev = idx > 0
-            val hasNxt = idx >= 0 && idx + 1 < playlist.size
-            val nxtTitle = if (hasNxt) playlist[idx + 1].name else null
+            val hasPrev = idx > 0 || (s.isShuffleEnabled && playlist.size > 1)
+            val hasNxt = (idx >= 0 && idx + 1 < playlist.size) || (s.isShuffleEnabled && playlist.size > 1)
+            val nxtTitle = if (s.isShuffleEnabled && playlist.size > 1) "Karışık Sıradaki" else if (idx >= 0 && idx + 1 < playlist.size) playlist[idx + 1].name else null
             val posTxt = if (idx >= 0 && playlist.size > 1) "${idx + 1} / ${playlist.size}" else ""
             _state.value = s.copy(
                 hasPrevious = hasPrev,
@@ -356,22 +531,29 @@ object InAppPlayerManager {
             lastModified = System.currentTimeMillis(),
             formattedDate = "Canlı Oynatıcı",
             isAudio = isSoundCloudAudio,
-            extension = if (isSoundCloudAudio) "CANLI SES" else "CANLI HD VIDEO"
+            extension = if (isSoundCloudAudio) "CANLI SES" else "CANLI VIDEO"
         )
 
         val currentSpeed = _state.value.playbackSpeed
         val currentBoost = _state.value.volumeBoostPercent
+        val currentProfile = _state.value.soundProfile
+        val currentRepeat = _state.value.isRepeatOne
+        val currentShuffle = _state.value.isShuffleEnabled
 
         _state.value = PlayerState(
             currentFile = previewItem,
             isRemotePreview = true,
             remoteMediaUrl = mediaUrl,
+            isLiveRadio = false,
             isBuffering = true,
             isPlaying = false,
             currentPositionMs = savedPos,
             durationMs = 0,
             playbackSpeed = currentSpeed,
             volumeBoostPercent = currentBoost,
+            soundProfile = currentProfile,
+            isRepeatOne = currentRepeat,
+            isShuffleEnabled = currentShuffle,
             isFullscreen = keepFullscreen && !isSoundCloudAudio,
             isHdQuality = isHd,
             hasPrevious = remoteIndex > 0,
@@ -394,6 +576,7 @@ object InAppPlayerManager {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
+                isLooping = currentRepeat
                 setDataSource(streamUrl)
                 if (!isSoundCloudAudio) {
                     activeSurfaceHolder?.let { holder ->
@@ -411,7 +594,7 @@ object InAppPlayerManager {
                             try { player.setDisplay(holder) } catch (_: Exception) {}
                         }
                     }
-                    applyBoostToPlayer(player, _state.value.volumeBoostPercent)
+                    applyAudioEffectsToPlayer(player, _state.value.volumeBoostPercent, _state.value.soundProfile)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         try {
                             player.playbackParams = PlaybackParams().setSpeed(_state.value.playbackSpeed)
@@ -440,8 +623,12 @@ object InAppPlayerManager {
                     startProgressTicker()
                 }
                 setOnCompletionListener {
-                    prefsManager?.clearSavedPlaybackPosition(title)
-                    onTrackFinished()
+                    if (_state.value.isRepeatOne) {
+                        restartFromBeginning()
+                    } else {
+                        prefsManager?.clearSavedPlaybackPosition(title)
+                        onTrackFinished()
+                    }
                 }
                 setOnErrorListener { _, what, extra ->
                     AppLogger.log("PREVIEW_ERR", "Canlı video oynatma hatası: what=$what, extra=$extra ($title)")
@@ -451,7 +638,7 @@ object InAppPlayerManager {
                 prepareAsync()
             }
             mediaPlayer = mp
-            AppLogger.log("PREVIEW_START", "HD Canlı video oynatıcı başlatıldı: $title (Kaldığı yer: $savedPos ms)")
+            AppLogger.log("PREVIEW_START", "Canlı video oynatıcı başlatıldı: $title")
         } catch (e: Exception) {
             AppLogger.log("PREVIEW_ERR", "Canlı video oynatıcı açılamadı: $title", e)
             stop()
@@ -487,18 +674,25 @@ object InAppPlayerManager {
 
         val currentSpeed = _state.value.playbackSpeed
         val currentBoost = _state.value.volumeBoostPercent
+        val currentProfile = _state.value.soundProfile
+        val currentRepeat = _state.value.isRepeatOne
+        val currentShuffle = _state.value.isShuffleEnabled
         val keepFullscreen = _state.value.isFullscreen && !target.isAudio
         val idx = playlist.indexOfFirst { it.file.absolutePath == target.file.absolutePath }
 
         _state.value = PlayerState(
             currentFile = target,
             isRemotePreview = false,
+            isLiveRadio = false,
             isBuffering = false,
             isPlaying = false,
             currentPositionMs = savedPos,
             durationMs = 0,
             playbackSpeed = currentSpeed,
             volumeBoostPercent = currentBoost,
+            soundProfile = currentProfile,
+            isRepeatOne = currentRepeat,
+            isShuffleEnabled = currentShuffle,
             isFullscreen = keepFullscreen,
             isHdQuality = prefsManager?.isHdPreviewEnabled?.value ?: true,
             hasPrevious = idx > 0,
@@ -523,6 +717,7 @@ object InAppPlayerManager {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
+                isLooping = currentRepeat
                 setDataSource(target.file.absolutePath)
                 if (!target.isAudio) {
                     activeSurfaceHolder?.let { holder ->
@@ -541,7 +736,7 @@ object InAppPlayerManager {
                             try { player.setDisplay(holder) } catch (_: Exception) {}
                         }
                     }
-                    applyBoostToPlayer(player, _state.value.volumeBoostPercent)
+                    applyAudioEffectsToPlayer(player, _state.value.volumeBoostPercent, _state.value.soundProfile)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         try {
                             player.playbackParams = PlaybackParams().setSpeed(currentSpeed)
@@ -569,8 +764,12 @@ object InAppPlayerManager {
                     startProgressTicker()
                 }
                 setOnCompletionListener {
-                    prefsManager?.clearSavedPlaybackPosition(target.name)
-                    onTrackFinished()
+                    if (_state.value.isRepeatOne) {
+                        restartFromBeginning()
+                    } else {
+                        prefsManager?.clearSavedPlaybackPosition(target.name)
+                        onTrackFinished()
+                    }
                 }
                 setOnErrorListener { _, what, extra ->
                     AppLogger.log("PLAYER_ERR", "MediaPlayer hatası: what=$what, extra=$extra (${target.name})")
@@ -589,10 +788,6 @@ object InAppPlayerManager {
         }
     }
 
-    /**
-     * Video veya şarkı bittiğinde:
-     * Sırada başka medya varsa 5 saniyelik geri sayım (5.. 4.. 3.. 2.. 1..) başlatıp otomatik sonraki videoya geçer!
-     */
     private fun onTrackFinished() {
         progressJob?.cancel()
         progressJob = null
@@ -640,25 +835,89 @@ object InAppPlayerManager {
         val idx = availableBoosts.indexOfFirst { it == current }
         val nextBoost = availableBoosts[(idx + 1) % availableBoosts.size]
         _state.value = _state.value.copy(volumeBoostPercent = nextBoost)
-        mediaPlayer?.let { applyBoostToPlayer(it, nextBoost) }
+        mediaPlayer?.let { applyAudioEffectsToPlayer(it, nextBoost, _state.value.soundProfile) }
         return nextBoost
     }
 
-    private fun applyBoostToPlayer(player: MediaPlayer, boostPercent: Int) {
+    /**
+     * #8 — Donanımsal Ses Güçlendirici (LoudnessEnhancer) + Bas Güçlendirici (BassBoost) + Ekolayzır (Equalizer)
+     */
+    private fun applyAudioEffectsToPlayer(player: MediaPlayer, boostPercent: Int, profile: SoundProfile) {
+        val sessionId = try { player.audioSessionId } catch (_: Exception) { 0 }
+        if (sessionId <= 0) return
+
+        // 1. Ses Güçlendirici (%100 / %150 / %200)
         try {
             loudnessEnhancer?.release()
             loudnessEnhancer = null
             if (boostPercent > 100) {
                 val gainMb = if (boostPercent >= 200) 3000 else 1500
-                loudnessEnhancer = LoudnessEnhancer(player.audioSessionId).apply {
+                loudnessEnhancer = LoudnessEnhancer(sessionId).apply {
                     setTargetGain(gainMb)
                     enabled = true
                 }
             }
         } catch (_: Exception) {}
+
+        // 2. Bas Güçlendirici ve Ekolayzır Ses Profilleri
+        try {
+            bassBoostEffect?.release()
+            bassBoostEffect = null
+            equalizerEffect?.release()
+            equalizerEffect = null
+
+            if (profile == SoundProfile.NORMAL) return
+
+            if (profile == SoundProfile.BASS_BOOST || profile == SoundProfile.ACOUSTIC) {
+                try {
+                    bassBoostEffect = BassBoost(0, sessionId).apply {
+                        if (strengthSupported) {
+                            setStrength(if (profile == SoundProfile.BASS_BOOST) 880.toShort() else 450.toShort())
+                        }
+                        enabled = true
+                    }
+                } catch (_: Exception) {}
+            }
+
+            try {
+                val eq = Equalizer(0, sessionId)
+                val bands = eq.numberOfBands.toInt()
+                val range = eq.bandLevelRange
+                val minLvl = range[0].toInt()
+                val maxLvl = range[1].toInt()
+
+                for (b in 0 until bands) {
+                    val bandIdx = b.toShort()
+                    val centerHz = eq.getCenterFreq(bandIdx) / 1000 // milliHertz -> Hz
+                    val targetMb: Int = when (profile) {
+                        SoundProfile.BASS_BOOST -> when {
+                            centerHz < 160 -> (maxLvl * 0.80).toInt()
+                            centerHz < 400 -> (maxLvl * 0.35).toInt()
+                            else -> 0
+                        }
+                        SoundProfile.CLEAR_VOICE -> when {
+                            centerHz < 180 -> (minLvl * 0.45).toInt()
+                            centerHz in 900..4500 -> (maxLvl * 0.75).toInt()
+                            else -> (maxLvl * 0.20).toInt()
+                        }
+                        SoundProfile.ACOUSTIC -> when {
+                            centerHz < 200 -> (maxLvl * 0.45).toInt()
+                            centerHz in 800..2500 -> (maxLvl * 0.15).toInt()
+                            centerHz > 4000 -> (maxLvl * 0.65).toInt()
+                            else -> 0
+                        }
+                        SoundProfile.NORMAL -> 0
+                    }
+                    eq.setBandLevel(bandIdx, targetMb.coerceIn(minLvl, maxLvl).toShort())
+                }
+                eq.enabled = true
+                equalizerEffect = eq
+            } catch (_: Exception) {}
+        } catch (_: Exception) {}
     }
 
     fun restartFromBeginning() {
+        if (_state.value.isLiveRadio) return
         cancelAutoNextCountdown()
         val current = _state.value.currentFile ?: return
         prefsManager?.clearSavedPlaybackPosition(current.name)
@@ -684,7 +943,7 @@ object InAppPlayerManager {
             false
         } else {
             requestAudioFocus()
-            if (_state.value.durationMs > 0 && _state.value.currentPositionMs >= _state.value.durationMs - 800) {
+            if (!_state.value.isLiveRadio && _state.value.durationMs > 0 && _state.value.currentPositionMs >= _state.value.durationMs - 800) {
                 try { mp.seekTo(0) } catch (_: Exception) {}
             }
             resumeInternal()
@@ -696,7 +955,7 @@ object InAppPlayerManager {
         val mp = mediaPlayer ?: return
         try {
             if (mp.isPlaying) mp.pause()
-            val pos = mp.currentPosition.coerceAtLeast(0)
+            val pos = if (_state.value.isLiveRadio) 0 else mp.currentPosition.coerceAtLeast(0)
             _state.value = _state.value.copy(
                 isPlaying = false,
                 currentPositionMs = pos
@@ -711,7 +970,7 @@ object InAppPlayerManager {
         val mp = mediaPlayer ?: return
         try {
             mp.start()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (!_state.value.isLiveRadio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 try {
                     mp.playbackParams = PlaybackParams().setSpeed(_state.value.playbackSpeed)
                 } catch (_: Exception) {}
@@ -724,6 +983,7 @@ object InAppPlayerManager {
     }
 
     fun seekBy(deltaMs: Int) {
+        if (_state.value.isLiveRadio) return
         cancelAutoNextCountdown()
         val mp = mediaPlayer ?: return
         try {
@@ -737,7 +997,25 @@ object InAppPlayerManager {
         } catch (_: Exception) {}
     }
 
+    fun seekToMs(targetMs: Int) {
+        if (_state.value.isLiveRadio) return
+        cancelAutoNextCountdown()
+        val mp = mediaPlayer ?: return
+        try {
+            val dur = mp.duration.coerceAtLeast(0)
+            val clamped = if (dur > 0) targetMs.coerceIn(0, dur) else targetMs.coerceAtLeast(0)
+            mp.seekTo(clamped)
+            if (!mp.isPlaying) mp.start()
+            _state.value = _state.value.copy(currentPositionMs = clamped, isPlaying = true)
+            saveCurrentPositionIfApplicable()
+            updateMediaSessionState()
+            updateNotification()
+            startProgressTicker()
+        } catch (_: Exception) {}
+    }
+
     fun cyclePlaybackSpeed(): Float {
+        if (_state.value.isLiveRadio) return 1.0f
         val current = _state.value.playbackSpeed
         val idx = availableSpeeds.indexOfFirst { it == current }
         val nextSpeed = availableSpeeds[(idx + 1) % availableSpeeds.size]
@@ -760,34 +1038,61 @@ object InAppPlayerManager {
     fun playNext(): Boolean {
         cancelAutoNextCountdown()
         val ctx = appContext
-        if (_state.value.isRemotePreview) {
-            if (ctx != null && remoteIndex + 1 < remoteQueue.size) {
-                remoteIndex += 1
-                val targetItem = remoteQueue[remoteIndex]
-                playRemotePreviewInternal(
-                    title = targetItem.title,
-                    mediaUrl = targetItem.url,
-                    context = ctx,
-                    forceFromStart = true,
-                    keepFullscreen = _state.value.isFullscreen
-                )
-                if (remoteIndex >= remoteQueue.size - 1) {
-                    fetchAndAppendRelatedVideos(
-                        mediaUrl = targetItem.url,
-                        title = targetItem.title,
-                        author = targetItem.author
-                    )
-                }
+        val s = _state.value
+
+        if (s.isLiveRadio) {
+            if (ctx != null && radioIndex + 1 < radioQueue.size) {
+                radioIndex += 1
+                playLiveRadio(radioQueue[radioIndex], radioQueue, ctx, prefsManager)
                 return true
             }
             return false
         }
 
-        val currentPath = _state.value.currentFile?.file?.absolutePath ?: return false
+        if (s.isRemotePreview) {
+            if (ctx != null && remoteQueue.isNotEmpty()) {
+                val nextIdx = if (s.isShuffleEnabled && remoteQueue.size > 1) {
+                    val candidates = remoteQueue.indices.filter { it != remoteIndex }
+                    candidates[Random.nextInt(candidates.size)]
+                } else {
+                    remoteIndex + 1
+                }
+                if (nextIdx in remoteQueue.indices) {
+                    remoteIndex = nextIdx
+                    val targetItem = remoteQueue[remoteIndex]
+                    playRemotePreviewInternal(
+                        title = targetItem.title,
+                        mediaUrl = targetItem.url,
+                        context = ctx,
+                        forceFromStart = true,
+                        keepFullscreen = s.isFullscreen
+                    )
+                    if (remoteIndex >= remoteQueue.size - 1) {
+                        fetchAndAppendRelatedVideos(
+                            mediaUrl = targetItem.url,
+                            title = targetItem.title,
+                            author = targetItem.author
+                        )
+                    }
+                    return true
+                }
+            }
+            return false
+        }
+
+        val currentPath = s.currentFile?.file?.absolutePath ?: return false
         val idx = playlist.indexOfFirst { it.file.absolutePath == currentPath }
-        if (idx >= 0 && idx + 1 < playlist.size) {
-            playMedia(playlist[idx + 1], playlist, appContext, prefsManager, forceFromStart = true)
-            return true
+        if (playlist.isNotEmpty()) {
+            val nextIdx = if (s.isShuffleEnabled && playlist.size > 1) {
+                val candidates = playlist.indices.filter { it != idx }
+                candidates[Random.nextInt(candidates.size)]
+            } else {
+                idx + 1
+            }
+            if (nextIdx in playlist.indices) {
+                playMedia(playlist[nextIdx], playlist, appContext, prefsManager, forceFromStart = true)
+                return true
+            }
         }
         return false
     }
@@ -795,7 +1100,18 @@ object InAppPlayerManager {
     fun playPrevious(): Boolean {
         cancelAutoNextCountdown()
         val ctx = appContext
-        if (_state.value.isRemotePreview) {
+        val s = _state.value
+
+        if (s.isLiveRadio) {
+            if (ctx != null && radioIndex > 0) {
+                radioIndex -= 1
+                playLiveRadio(radioQueue[radioIndex], radioQueue, ctx, prefsManager)
+                return true
+            }
+            return false
+        }
+
+        if (s.isRemotePreview) {
             if (ctx != null && remoteIndex > 0) {
                 remoteIndex -= 1
                 val targetItem = remoteQueue[remoteIndex]
@@ -804,14 +1120,14 @@ object InAppPlayerManager {
                     mediaUrl = targetItem.url,
                     context = ctx,
                     forceFromStart = true,
-                    keepFullscreen = _state.value.isFullscreen
+                    keepFullscreen = s.isFullscreen
                 )
                 return true
             }
             return false
         }
 
-        val currentPath = _state.value.currentFile?.file?.absolutePath ?: return false
+        val currentPath = s.currentFile?.file?.absolutePath ?: return false
         val idx = playlist.indexOfFirst { it.file.absolutePath == currentPath }
         if (idx > 0) {
             playMedia(playlist[idx - 1], playlist, appContext, prefsManager, forceFromStart = true)
@@ -887,9 +1203,10 @@ object InAppPlayerManager {
             var actions = PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_PLAY or
                 PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_FAST_FORWARD or
-                PlaybackState.ACTION_REWIND or
                 PlaybackState.ACTION_STOP
+            if (!s.isLiveRadio) {
+                actions = actions or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND
+            }
             if (s.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
             if (s.hasPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
 
@@ -956,6 +1273,7 @@ object InAppPlayerManager {
     }
 
     private fun saveCurrentPositionIfApplicable() {
+        if (_state.value.isLiveRadio) return
         val current = _state.value.currentFile ?: return
         val pos = _state.value.currentPositionMs
         val dur = _state.value.durationMs
@@ -972,34 +1290,31 @@ object InAppPlayerManager {
         val file = s.currentFile ?: return
         PlayerNotificationHelper.showOrUpdateNotification(
             context = ctx,
-            title = file.name,
+            title = if (s.isLiveRadio) "Radyo: ${file.name}" else file.name,
             isPlaying = s.isPlaying,
-            positionText = s.formattedPosition,
-            durationText = s.formattedDuration
+            positionText = if (s.isLiveRadio) "CANLI YAYIN" else s.formattedPosition,
+            durationText = if (s.isLiveRadio) s.radioSubtitle.ifBlank { "Canlı" } else s.formattedDuration
         )
     }
 
     private fun stopInternal() {
         progressJob?.cancel()
         progressJob = null
-        try {
-            loudnessEnhancer?.release()
-        } catch (_: Exception) {}
+        try { loudnessEnhancer?.release() } catch (_: Exception) {}
         loudnessEnhancer = null
-        try {
-            mediaPlayer?.setDisplay(null)
-        } catch (_: Exception) {}
-        try {
-            mediaPlayer?.stop()
-        } catch (_: Exception) {}
-        try {
-            mediaPlayer?.release()
-        } catch (_: Exception) {}
+        try { bassBoostEffect?.release() } catch (_: Exception) {}
+        bassBoostEffect = null
+        try { equalizerEffect?.release() } catch (_: Exception) {}
+        equalizerEffect = null
+        try { mediaPlayer?.setDisplay(null) } catch (_: Exception) {}
+        try { mediaPlayer?.stop() } catch (_: Exception) {}
+        try { mediaPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
     }
 
     private fun startProgressTicker() {
         progressJob?.cancel()
+        if (_state.value.isLiveRadio) return
         progressJob = scope.launch {
             var tickCount = 0
             while (true) {

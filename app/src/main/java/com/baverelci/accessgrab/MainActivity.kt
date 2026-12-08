@@ -18,6 +18,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.baverelci.accessgrab.accessibility.AccessibilityHelper
 import com.baverelci.accessgrab.accessibility.ShakeDetectorHelper
+import com.baverelci.accessgrab.data.RingtoneHelper
 import com.baverelci.accessgrab.downloader.ApkInstallHelper
 import com.baverelci.accessgrab.notification.BackgroundSyncReceiver
 import com.baverelci.accessgrab.notification.UpdateNotificationHelper
@@ -34,13 +35,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Özel melodili bildirim kanallarını oluştur ve arka plan bildirim servisini başlat
         UpdateNotificationHelper.createNotificationChannels(this)
         BackgroundSyncReceiver.schedulePeriodicSync(this)
         com.baverelci.accessgrab.notification.NotificationSyncService.startServiceSafely(this)
         com.baverelci.accessgrab.notification.NotificationSyncService.scheduleRestartAlarm(this, 20_000L)
 
-        // Android 13+ (API 33+) cihazlarda durum çubuğu bildirim iznini kontrol et
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
@@ -62,7 +61,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Sosyal medya paylaşım menüsünden (Instagram, TikTok, YouTube, X vb.) gelen linki yakala
         handleIntent(intent)
 
         setContent {
@@ -79,6 +77,7 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onRequestPermissionsResult(
         requestCode: Int,
@@ -111,12 +110,27 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         shakeDetector?.start()
         com.baverelci.accessgrab.notification.NotificationSyncService.startServiceSafely(this)
-        // Uygulama ön plana geldiğinde panoyu, canlı duyuruyu ve yeni güncellemeleri kontrol et
         viewModel.checkClipboard(this)
         viewModel.checkAnnouncement()
         viewModel.checkForUpdates(isManual = false)
 
-        // Eğer kullanıcı ayarlar ekranından izin verip döndüyse ve indirilmiş güncelleme hazırsa doğrudan kur
+        // Kullanıcı 'Sistem ayarlarını değiştir' iznini verip geri döndüyse bekleyen Zil/Alarm/Bildirim sesini otomatik tamamla!
+        val pendingToneResult = RingtoneHelper.consumePendingActionIfPermitted(this, viewModel.prefs)
+        if (pendingToneResult != null) {
+            if (pendingToneResult.isSuccess) {
+                if (viewModel.prefs.isHapticEnabled.value) AccessibilityHelper.vibrateSuccess(this)
+                val msg = pendingToneResult.getOrNull() ?: "Zil sesi başarıyla ayarlandı."
+                window?.decorView?.let { AccessibilityHelper.announce(it, msg) }
+                viewModel.postGlobalAnnouncement(msg)
+            } else {
+                if (viewModel.prefs.isHapticEnabled.value) AccessibilityHelper.vibrateError(this)
+                val err = pendingToneResult.exceptionOrNull()?.localizedMessage ?: "Zil sesi ayarlanamadı."
+                window?.decorView?.let { AccessibilityHelper.announce(it, err) }
+                viewModel.postGlobalAnnouncement(err)
+            }
+        }
+
+        // Kullanıcı ayarlar ekranından paket yükleme izni verip döndüyse güncellemeyi doğrudan kur
         if (viewModel.isWaitingForInstallPermission && ApkInstallHelper.canInstallPackages(this)) {
             viewModel.isWaitingForInstallPermission = false
             val pendingApk = ApkInstallHelper.getDownloadedUpdateFile(this)
@@ -141,9 +155,33 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra("AUTO_CHECK_UPDATE")
             viewModel.checkForUpdates(isManual = true)
         }
-        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-            viewModel.handleSharedText(sharedText)
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                if (intent.type?.startsWith("text/") == true) {
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    intent.action = Intent.ACTION_MAIN
+                    viewModel.handleSharedText(sharedText)
+                }
+            }
+            "com.baverelci.accessgrab.SHORTCUT_FIND_SONG" -> {
+                intent.action = Intent.ACTION_MAIN
+                viewModel.selectTab(0)
+                viewModel.requestShortcutAction("FIND_SONG")
+            }
+            "com.baverelci.accessgrab.SHORTCUT_RADIO" -> {
+                intent.action = Intent.ACTION_MAIN
+                viewModel.selectTab(0)
+                viewModel.requestShortcutAction("OPEN_RADIO")
+            }
+            "com.baverelci.accessgrab.SHORTCUT_CLIPBOARD" -> {
+                intent.action = Intent.ACTION_MAIN
+                viewModel.selectTab(0)
+                viewModel.requestShortcutAction("PASTE_CLIPBOARD")
+            }
+            "com.baverelci.accessgrab.SHORTCUT_LIBRARY" -> {
+                intent.action = Intent.ACTION_MAIN
+                viewModel.selectTab(1)
+            }
         }
     }
 }

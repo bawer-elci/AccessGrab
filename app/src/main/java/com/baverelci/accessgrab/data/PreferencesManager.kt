@@ -2,6 +2,7 @@ package com.baverelci.accessgrab.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.baverelci.accessgrab.network.RadioStationItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +17,12 @@ data class HistoryEntry(
     val url: String,
     val actionType: String,
     val timestamp: String
+)
+
+data class BookmarkEntry(
+    val positionMs: Int,
+    val formattedTime: String,
+    val label: String
 )
 
 class PreferencesManager(context: Context) {
@@ -65,6 +72,14 @@ class PreferencesManager(context: Context) {
     // Videoları Varsayılan Olarak HD (720p) Kalitede Aç (Varsayılan: Açık)
     private val _isHdPreviewEnabled = MutableStateFlow(prefs.getBoolean(KEY_HD_PREVIEW, true))
     val isHdPreviewEnabled: StateFlow<Boolean> = _isHdPreviewEnabled.asStateFlow()
+
+    // #6 — Diğer Uygulamalardan 'Paylaş -> AccessGrab' Seçildiğinde Hiç Beklemeden Otomatik İndir ("ask", "mp3", "mp4")
+    private val _shareQuickFormat = MutableStateFlow(prefs.getString(KEY_SHARE_QUICK_FORMAT, "ask") ?: "ask")
+    val shareQuickFormat: StateFlow<String> = _shareQuickFormat.asStateFlow()
+
+    // #12 — Favori Radyolarım Listesi
+    private val _favoriteRadios = MutableStateFlow(loadFavoriteRadios())
+    val favoriteRadios: StateFlow<List<RadioStationItem>> = _favoriteRadios.asStateFlow()
 
     // #71 — İndirme ve İzleme Geçmişim Listesi
     private val _historyItems = MutableStateFlow(loadHistoryFromPrefs())
@@ -175,6 +190,123 @@ class PreferencesManager(context: Context) {
     fun setHdPreviewEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_HD_PREVIEW, enabled).apply()
         _isHdPreviewEnabled.value = enabled
+    }
+
+    fun setShareQuickFormat(format: String) {
+        prefs.edit().putString(KEY_SHARE_QUICK_FORMAT, format).apply()
+        _shareQuickFormat.value = format
+    }
+
+    // #10 — Uzun Kayıtlarda Sesli Yer İmi (Saniye İşaretleme) Yönetimi
+    fun getBookmarksForMedia(mediaKey: String): List<BookmarkEntry> {
+        val raw = prefs.getString("bm_$mediaKey", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<BookmarkEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                list.add(
+                    BookmarkEntry(
+                        positionMs = obj.optInt("pos", 0),
+                        formattedTime = obj.optString("time", "00:00"),
+                        label = obj.optString("label", "İşaret")
+                    )
+                )
+            }
+            list.sortedBy { it.positionMs }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addBookmarkForMedia(mediaKey: String, positionMs: Int, formattedTime: String): List<BookmarkEntry> {
+        val existing = getBookmarksForMedia(mediaKey).filterNot { kotlin.math.abs(it.positionMs - positionMs) < 1500 }.toMutableList()
+        val label = "${existing.size + 1}. İşaret ($formattedTime)"
+        existing.add(BookmarkEntry(positionMs = positionMs, formattedTime = formattedTime, label = label))
+        val sorted = existing.sortedBy { it.positionMs }
+        saveBookmarksInternal(mediaKey, sorted)
+        return sorted
+    }
+
+    fun removeBookmarkForMedia(mediaKey: String, positionMs: Int): List<BookmarkEntry> {
+        val updated = getBookmarksForMedia(mediaKey).filterNot { it.positionMs == positionMs }
+        saveBookmarksInternal(mediaKey, updated)
+        return updated
+    }
+
+    private fun saveBookmarksInternal(mediaKey: String, list: List<BookmarkEntry>) {
+        try {
+            val arr = JSONArray()
+            for (b in list) {
+                arr.put(
+                    JSONObject().apply {
+                        put("pos", b.positionMs)
+                        put("time", b.formattedTime)
+                        put("label", b.label)
+                    }
+                )
+            }
+            prefs.edit().putString("bm_$mediaKey", arr.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    // #12 — Favori Radyolarım Kayıt / Silme
+    private fun loadFavoriteRadios(): List<RadioStationItem> {
+        val raw = prefs.getString(KEY_FAVORITE_RADIOS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<RadioStationItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val u = o.optString("stream_url", "")
+                val n = o.optString("name", "")
+                if (u.isNotBlank() && n.isNotBlank()) {
+                    list.add(
+                        RadioStationItem(
+                            id = o.optString("id", u.hashCode().toString()),
+                            name = n,
+                            category = o.optString("category", "radio"),
+                            genre = o.optString("genre", "Canlı Radyo"),
+                            city = o.optString("city", "Türkiye"),
+                            streamUrl = u
+                        )
+                    )
+                }
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun toggleFavoriteRadio(station: RadioStationItem): Boolean {
+        val current = _favoriteRadios.value.toMutableList()
+        val existingIdx = current.indexOfFirst { it.streamUrl == station.streamUrl }
+        val added = if (existingIdx >= 0) {
+            current.removeAt(existingIdx)
+            false
+        } else {
+            current.add(0, station)
+            true
+        }
+        try {
+            val arr = JSONArray()
+            for (s in current) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", s.id)
+                        put("name", s.name)
+                        put("category", s.category)
+                        put("genre", s.genre)
+                        put("city", s.city)
+                        put("stream_url", s.streamUrl)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_FAVORITE_RADIOS, arr.toString()).apply()
+        } catch (_: Exception) {}
+        _favoriteRadios.value = current
+        return added
     }
 
     fun getLastDismissedAnnouncementId(): String {
@@ -293,5 +425,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_WATCH_DOWNLOAD_HISTORY = "pref_watch_download_history"
         private const val KEY_AUTO_NEXT_VIDEO = "pref_auto_next_video"
         private const val KEY_HD_PREVIEW = "pref_hd_preview"
+        private const val KEY_SHARE_QUICK_FORMAT = "pref_share_quick_format"
+        private const val KEY_FAVORITE_RADIOS = "pref_favorite_radios"
     }
 }

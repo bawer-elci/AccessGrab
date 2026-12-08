@@ -55,7 +55,7 @@ object MediaFileManager {
         fun addFileIfNotDuplicate(file: File) {
             if (!file.exists() || !file.isFile || file.length() <= 0L) return
             val lowerName = file.name.lowercase()
-            if (!lowerName.endsWith(".mp4") && !lowerName.endsWith(".mp3")) return
+            if (!lowerName.endsWith(".mp4") && !lowerName.endsWith(".mp3") && !lowerName.endsWith(".m4a")) return
             val cleanKey = "${cleanDisplayName(file.nameWithoutExtension).lowercase()}.${file.extension.lowercase()}"
             if (!collectedFiles.containsKey(cleanKey)) {
                 collectedFiles[cleanKey] = file
@@ -114,7 +114,7 @@ object MediaFileManager {
 
         return collectedFiles.values.map { file ->
             val ext = file.extension.lowercase()
-            val isAudio = ext == "mp3"
+            val isAudio = ext == "mp3" || ext == "m4a"
             val cleanName = cleanDisplayName(file.nameWithoutExtension)
             DownloadedMediaFile(
                 file = file,
@@ -137,7 +137,11 @@ object MediaFileManager {
                 file
             )
             val ext = file.extension.lowercase()
-            val mimeType = if (ext == "mp3") "audio/mpeg" else "video/mp4"
+            val mimeType = when (ext) {
+                "mp3" -> "audio/mpeg"
+                "m4a" -> "audio/mp4"
+                else -> "video/mp4"
+            }
 
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mimeType)
@@ -176,7 +180,11 @@ object MediaFileManager {
                 file
             )
             val ext = file.extension.lowercase()
-            val mimeType = if (ext == "mp3") "audio/mpeg" else "video/mp4"
+            val mimeType = when (ext) {
+                "mp3" -> "audio/mpeg"
+                "m4a" -> "audio/mp4"
+                else -> "video/mp4"
+            }
 
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
@@ -269,6 +277,92 @@ object MediaFileManager {
             }
         }
         return deletedCount
+    }
+
+    /**
+     * #11 — Kütüphanede Çoklu Seçim ile Birden Fazla Medya Dosyasını Tek Seferde Toplu Paylaşma
+     */
+    fun shareMultipleMediaFiles(context: Context, files: List<File>): Result<Unit> {
+        if (files.isEmpty()) return Result.failure(Exception("Paylaşılacak dosya seçilmedi."))
+        if (files.size == 1) return shareMediaFile(context, files.first())
+        return try {
+            val uris = ArrayList<Uri>()
+            var allAudio = true
+            var allVideo = true
+            for (f in files) {
+                if (!f.exists()) continue
+                val ext = f.extension.lowercase()
+                if (ext == "mp3" || ext == "m4a") allVideo = false else allAudio = false
+                uris.add(
+                    FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        f
+                    )
+                )
+            }
+            val mime = when {
+                allAudio -> "audio/*"
+                allVideo -> "video/*"
+                else -> "*/*"
+            }
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = mime
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "${uris.size} Adet Medyayı Paylaş").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * #4 — İnternetsiz Çevrimdışı Videoyu Sese Dönüştürücü:
+     * İndirilmiş bir MP4 videonun ses kanalını hiç internet harcamadan saniyesinde ayıklayıp Kütüphane'ye kaydeder.
+     */
+    fun convertVideoToAudioOffline(context: Context, sourceVideoFile: File): Result<String> {
+        return try {
+            if (!sourceVideoFile.exists()) {
+                return Result.failure(Exception("Kaynak video dosyası bulunamadı."))
+            }
+            val cleanBase = cleanDisplayName(sourceVideoFile.nameWithoutExtension).take(50).trim()
+            val publicDir = getAccessGrabDirectory().apply { mkdirs() }
+            val fallbackDir = File(
+                context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+                "AccessGrab"
+            ).apply { mkdirs() }
+
+            val outFileName = "${cleanBase}_Ses.m4a"
+            val targetFile = if (publicDir.canWrite()) File(publicDir, outFileName) else File(fallbackDir, outFileName)
+
+            val ok = RingtoneHelper.extractPureAudioSegment(
+                source = sourceVideoFile,
+                dest = targetFile,
+                startMs = 0,
+                clipDurationMs = null
+            )
+            if (!ok || !targetFile.exists() || targetFile.length() <= 1024L) {
+                return Result.failure(Exception("Bu videoda ayrıştırılabilir bir ses kanalı bulunamadı."))
+            }
+
+            try {
+                android.media.MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(targetFile.absolutePath),
+                    arrayOf("audio/mp4"),
+                    null
+                )
+            } catch (_: Exception) {}
+
+            Result.success("\"${cleanBase}_Ses\" başarıyla internetsiz sese dönüştürüldü ve Kütüphane'ye kaydedildi.")
+        } catch (e: Exception) {
+            Result.failure(Exception("Sese dönüştürülemedi: ${e.localizedMessage}"))
+        }
     }
 
     /**

@@ -33,4 +33,13 @@
     <string name="err_invalid_url">Lütfen geçerli bir internet bağlantısı girin.</string>
     <string name="err_empty_url">Bağlantı alanı boş olamaz.</string>
     <string name="err_network">Sunucuya bağlanırken bir sorun oluştu. İnternet bağlantınızı kontrol edin.</string>
+
+    <string name="shortcut_find_song_short">Şarkıyı Bul</string>
+    <string name="shortcut_find_song_long">Çalan Şarkıyı Bul (Müzik Asistanı)</string>
+    <string name="shortcut_radio_short">Canlı Radyo</string>
+    <string name="shortcut_radio_long">AccessGrab Canlı Radyo Aç</string>
+    <string name="shortcut_clipboard_short">Panodan İndir</string>
+    <string name="shortcut_clipboard_long">Panodaki Bağlantıyı İncele ve İndir</string>
+    <string name="shortcut_library_short">Kütüphanem</string>
+    <string name="shortcut_library_long">İndirilen Medyalar Kütüphanesini Aç</string>
 </resources>

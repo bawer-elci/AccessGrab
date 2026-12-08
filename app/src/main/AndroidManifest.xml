@@ -68,6 +68,11 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
+            <!-- Ana Ekran Uygulama İkonu Uzun Basma Kısayolları (#13) -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+
         </activity>
 
         <!-- Bildirim Çubuğundan Medya Oynatıcı Kontrol Alıcısı -->

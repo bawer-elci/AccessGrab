@@ -8,6 +8,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
 
 interface AccessGrabService {
@@ -65,6 +66,32 @@ interface AccessGrabService {
         @Body request: RelatedRequest,
         @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
     ): SearchResponse
+
+    @POST("api/lyrics")
+    suspend fun getSongLyrics(
+        @Body request: LyricsRequest,
+        @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
+    ): LyricsResponse
+
+    @POST("api/summarize")
+    suspend fun summarizeVideo(
+        @Body request: ExtractRequest,
+        @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
+    ): TranscriptResponse
+
+    @GET("api/radio/stations")
+    suspend fun getRadioStations(
+        @Query("category") category: String = "popular",
+        @Query("query") query: String = "",
+        @Query("limit") limit: Int = 30,
+        @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
+    ): RadioStationsResponse
+
+    @POST("api/radio/recognize")
+    suspend fun recognizeRadioSong(
+        @Body request: ExtractRequest,
+        @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
+    ): RecognizeResponse
 }
 
 object AccessGrabApi {
@@ -108,5 +135,10 @@ object AccessGrabApi {
             "&next_url=" + java.net.URLEncoder.encode(nextUrl, "UTF-8")
         } else ""
         return "${BASE_URL}api/preview?url=$encodedUrl&quality=$quality$nextParam&key=$API_KEY"
+    }
+
+    fun buildRadioStreamUrl(rawRadioUrl: String): String {
+        val encoded = java.net.URLEncoder.encode(rawRadioUrl, "UTF-8")
+        return "${BASE_URL}api/radio/stream?url=$encoded&key=$API_KEY"
     }
 }

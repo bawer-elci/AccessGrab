@@ -20,11 +20,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AlarmOff
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -59,6 +63,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.baverelci.accessgrab.accessibility.AccessibilityHelper
@@ -88,11 +93,27 @@ fun LibraryScreen(
     var files by remember { mutableStateOf(MediaFileManager.getDownloadedFiles(context)) }
     var fileToDelete by remember { mutableStateOf<DownloadedMediaFile?>(null) }
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var fileForOptionsMenu by remember { mutableStateOf<DownloadedMediaFile?>(null) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
+    var isMultiSelectMode by remember { mutableStateOf(false) }
+    var selectedPaths by remember { mutableStateOf(setOf<String>()) }
+    var bookmarkRefreshTick by remember { mutableStateOf(0) }
+
+    val currentMediaKey = playerState.currentFile?.name ?: ""
+    val currentBookmarks = remember(currentMediaKey, bookmarkRefreshTick, playerState.isLiveRadio) {
+        if (currentMediaKey.isNotBlank() && !playerState.isLiveRadio) {
+            viewModel.prefs.getBookmarksForMedia(currentMediaKey)
+        } else {
+            emptyList()
+        }
+    }
 
     fun syncFiles() {
-        files = MediaFileManager.getDownloadedFiles(context)
+        val fresh = MediaFileManager.getDownloadedFiles(context)
+        files = fresh
+        val validPaths = fresh.map { it.file.absolutePath }.toSet()
+        selectedPaths = selectedPaths.intersect(validPaths)
     }
 
     LaunchedEffect(uiState) {
@@ -207,6 +228,92 @@ fun LibraryScreen(
             if (isHaptic) AccessibilityHelper.vibrateError(context)
             feedbackMessage = res.exceptionOrNull()?.message
         }
+    }
+
+    fun handleConvertVideoToAudio(item: DownloadedMediaFile) {
+        val res = MediaFileManager.convertVideoToAudioOffline(context, item.file)
+        if (res.isSuccess) {
+            if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+            feedbackMessage = res.getOrNull()
+            syncFiles()
+        } else {
+            if (isHaptic) AccessibilityHelper.vibrateError(context)
+            feedbackMessage = res.exceptionOrNull()?.message
+        }
+    }
+
+    fun toggleSelection(item: DownloadedMediaFile) {
+        val path = item.file.absolutePath
+        val next = if (selectedPaths.contains(path)) selectedPaths - path else selectedPaths + path
+        selectedPaths = next
+        if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+        feedbackMessage = if (next.contains(path)) {
+            "${item.name} seçildi. Toplam ${next.size} dosya seçili."
+        } else {
+            "${item.name} seçimi kaldırıldı. Toplam ${next.size} dosya seçili."
+        }
+    }
+
+    // #11 — Seçilenleri Toplu Sil Onay Diyaloğu
+    if (showBatchDeleteConfirm) {
+        val selectedItems = files.filter { selectedPaths.contains(it.file.absolutePath) }
+        val count = selectedItems.size
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            title = {
+                Text(
+                    text = "Seçilen Medyaları Sil ($count)",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            text = {
+                Text(
+                    text = "Seçtiğiniz $count adet medya dosyasını cihazınızdan kalıcı olarak silmek istediğinize emin misiniz?",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            confirmButton = {
+                AccessibleButton(
+                    text = "Evet, Seçilenleri Sil ($count)",
+                    contentDesc = "Seçilen $count adet medya dosyasını kalıcı olarak sil",
+                    icon = Icons.Default.DeleteForever,
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    onClick = {
+                        val activePath = playerState.currentFile?.file?.absolutePath
+                        if (activePath != null && selectedPaths.contains(activePath)) {
+                            InAppPlayerManager.stop()
+                        }
+                        var deletedCount = 0
+                        selectedItems.forEach { target ->
+                            if (MediaFileManager.deleteMediaFile(target.file, context)) {
+                                viewModel.prefs.clearSavedPlaybackPosition(target.name)
+                                deletedCount++
+                            }
+                        }
+                        selectedPaths = emptySet()
+                        isMultiSelectMode = false
+                        showBatchDeleteConfirm = false
+                        if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                        feedbackMessage = "$deletedCount adet seçili dosya silindi."
+                        syncFiles()
+                    }
+                )
+            },
+            dismissButton = {
+                AccessibleButton(
+                    text = "İptal",
+                    contentDesc = "Toplu silme işlemini iptal et",
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    onClick = { showBatchDeleteConfirm = false }
+                )
+            },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surface
+        )
     }
 
     // "Tümünü Sil" Onay Diyaloğu
@@ -336,6 +443,22 @@ fun LibraryScreen(
                             }
                         }
                     )
+
+                    // #4 — İnternetsiz Çevrimdışı Videoyu Sese Dönüştürücü
+                    if (!target.isAudio) {
+                        AccessibleButton(
+                            text = "İnternetsiz Sese Dönüştür (M4A Ses)",
+                            contentDesc = "${target.name} videosunun sesini hiç internet harcamadan ayıkla ve Kütüphane'ye kaydet",
+                            icon = Icons.Default.GraphicEq,
+                            containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                            contentColor = MaterialTheme.colorScheme.secondary,
+                            onClick = {
+                                val item = target
+                                fileForOptionsMenu = null
+                                handleConvertVideoToAudio(item)
+                            }
+                        )
+                    }
 
                     // #76 — WhatsApp Durumu İçin Videoyu 30 Saniyelik Parçalara Bölerek Paylaşma
                     if (!target.isAudio) {
@@ -576,17 +699,120 @@ fun LibraryScreen(
             }
 
             if (files.isNotEmpty()) {
-                AccessibleButton(
-                    text = "Tümünü Sil",
-                    contentDesc = "Kütüphanedeki toplam ${files.size} adet medya dosyasının tamamını sil",
-                    icon = Icons.Default.DeleteForever,
-                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
-                    contentColor = MaterialTheme.colorScheme.error,
-                    fullWidth = false,
-                    onClick = {
-                        showDeleteAllConfirm = true
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccessibleButton(
+                        text = if (isMultiSelectMode) "Seçimi Kapat" else "Çoklu Seç",
+                        contentDesc = if (isMultiSelectMode) "Çoklu seçim modunu kapat" else "Birden fazla dosyayı paylaşmak veya silmek için çoklu seçim modunu aç",
+                        icon = if (isMultiSelectMode) Icons.Default.Close else Icons.Default.Checklist,
+                        containerColor = if (isMultiSelectMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (isMultiSelectMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        fullWidth = false,
+                        onClick = {
+                            isMultiSelectMode = !isMultiSelectMode
+                            if (!isMultiSelectMode) selectedPaths = emptySet()
+                            feedbackMessage = if (isMultiSelectMode) {
+                                "Çoklu seçim modu açıldı. Dosyalara dokunarak seçebilirsiniz."
+                            } else {
+                                "Çoklu seçim modu kapatıldı."
+                            }
+                        }
+                    )
+
+                    if (!isMultiSelectMode) {
+                        AccessibleButton(
+                            text = "Tümünü Sil",
+                            contentDesc = "Kütüphanedeki toplam ${files.size} adet medya dosyasının tamamını sil",
+                            icon = Icons.Default.DeleteForever,
+                            containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
+                            contentColor = MaterialTheme.colorScheme.error,
+                            fullWidth = false,
+                            onClick = {
+                                showDeleteAllConfirm = true
+                            }
+                        )
                     }
-                )
+                }
+            }
+        }
+
+        // #11 — Çoklu Seçim Toplu İşlem Çubuğu (Paylaş / Sil / Tümünü Seç)
+        if (isMultiSelectMode && files.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${selectedPaths.size} / ${files.size} dosya seçili",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        val allSelected = selectedPaths.size == files.size
+                        AccessibleButton(
+                            text = if (allSelected) "Seçimi Temizle" else "Tümünü Seç",
+                            contentDesc = if (allSelected) "Tüm dosyaların seçimini kaldır" else "Listedeki tüm dosyaları seç",
+                            fullWidth = false,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            onClick = {
+                                if (allSelected) {
+                                    selectedPaths = emptySet()
+                                    feedbackMessage = "Tüm seçimler kaldırıldı."
+                                } else {
+                                    selectedPaths = files.map { it.file.absolutePath }.toSet()
+                                    feedbackMessage = "Toplam ${files.size} dosyanın tamamı seçildi."
+                                }
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AccessibleButton(
+                            text = "Paylaş (${selectedPaths.size})",
+                            contentDesc = "Seçilen ${selectedPaths.size} adet medya dosyasını toplu olarak paylaş",
+                            icon = Icons.Default.Share,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            enabled = selectedPaths.isNotEmpty(),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val selectedFiles = files.filter { selectedPaths.contains(it.file.absolutePath) }.map { it.file }
+                                val res = MediaFileManager.shareMultipleMediaFiles(context, selectedFiles)
+                                if (res.isFailure) {
+                                    if (isHaptic) AccessibilityHelper.vibrateError(context)
+                                    feedbackMessage = res.exceptionOrNull()?.localizedMessage ?: "Toplu paylaşım başlatılamadı."
+                                }
+                            }
+                        )
+
+                        AccessibleButton(
+                            text = "Sil (${selectedPaths.size})",
+                            contentDesc = "Seçilen ${selectedPaths.size} adet medya dosyasını toplu olarak sil",
+                            icon = Icons.Default.Delete,
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                            enabled = selectedPaths.isNotEmpty(),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showBatchDeleteConfirm = true
+                            }
+                        )
+                    }
+                }
             }
         }
 
@@ -611,14 +837,14 @@ fun LibraryScreen(
                 },
                 onNext = {
                     if (InAppPlayerManager.playNext()) {
-                        feedbackMessage = "Sonraki medyaya geçildi"
+                        feedbackMessage = if (playerState.isLiveRadio) "Sonraki radyoya geçildi" else "Sonraki medyaya geçildi"
                     } else {
                         feedbackMessage = "Listenin sonundasınız"
                     }
                 },
                 onPrevious = {
                     if (InAppPlayerManager.playPrevious()) {
-                        feedbackMessage = "Önceki medyaya geçildi"
+                        feedbackMessage = if (playerState.isLiveRadio) "Önceki radyoya geçildi" else "Önceki medyaya geçildi"
                     } else {
                         feedbackMessage = "Listenin başındasınız"
                     }
@@ -632,6 +858,18 @@ fun LibraryScreen(
                     val newBoost = InAppPlayerManager.cycleVolumeBoost()
                     feedbackMessage = "Ses gücü: %$newBoost"
                 },
+                onCycleSoundProfile = {
+                    val nextProf = InAppPlayerManager.cycleSoundProfile()
+                    feedbackMessage = "Ses profili: ${nextProf.label}"
+                },
+                onToggleRepeatOne = {
+                    val rep = InAppPlayerManager.toggleRepeatOne()
+                    feedbackMessage = if (rep) "Tek parça tekrarı açıldı" else "Tek parça tekrarı kapatıldı"
+                },
+                onToggleShuffle = {
+                    val shuf = InAppPlayerManager.toggleShuffle()
+                    feedbackMessage = if (shuf) "Karışık çalma açıldı" else "Karışık çalma kapatıldı"
+                },
                 onToggleFullscreen = {
                     val nowFs = InAppPlayerManager.toggleFullscreen()
                     feedbackMessage = if (nowFs) "Tam ekrana geçildi" else "Tam ekrandan çıkıldı"
@@ -642,6 +880,33 @@ fun LibraryScreen(
                 onCancelAutoNext = {
                     InAppPlayerManager.cancelAutoNextCountdown()
                     feedbackMessage = "Otomatik sonraki medyaya geçiş iptal edildi"
+                },
+                onReadLyrics = { title ->
+                    viewModel.fetchSongLyrics(title = title)
+                },
+                bookmarks = currentBookmarks,
+                onAddBookmark = {
+                    if (currentMediaKey.isNotBlank()) {
+                        viewModel.prefs.addBookmarkForMedia(
+                            mediaKey = currentMediaKey,
+                            positionMs = playerState.currentPositionMs,
+                            formattedTime = playerState.formattedPosition
+                        )
+                        bookmarkRefreshTick += 1
+                        if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                        feedbackMessage = "${playerState.formattedPosition} saniyesi işaretlendi"
+                    }
+                },
+                onSeekToBookmark = { posMs ->
+                    InAppPlayerManager.seekToMs(posMs)
+                    feedbackMessage = "İşaretli saniyeye atlandı"
+                },
+                onRemoveBookmark = { posMs ->
+                    if (currentMediaKey.isNotBlank()) {
+                        viewModel.prefs.removeBookmarkForMedia(currentMediaKey, posMs)
+                        bookmarkRefreshTick += 1
+                        feedbackMessage = "İşaret silindi"
+                    }
                 },
                 onClip30SecRingtone = {
                     val currentFile = playerState.currentFile
@@ -719,6 +984,7 @@ fun LibraryScreen(
                     val isAlarm = activeAlarmPath == item.file.absolutePath
                     val isNotificationSound = activeNotificationSoundPath == item.file.absolutePath
                     val savedPos = viewModel.prefs.getSavedPlaybackPosition(item.name)
+                    val isItemSelected = selectedPaths.contains(item.file.absolutePath)
 
                     MediaFileItemCard(
                         item = item,
@@ -726,6 +992,11 @@ fun LibraryScreen(
                         isCurrentAlarm = isAlarm,
                         isCurrentNotificationSound = isNotificationSound,
                         savedPositionMs = savedPos,
+                        isMultiSelectMode = isMultiSelectMode,
+                        isSelected = isItemSelected,
+                        onToggleSelect = {
+                            toggleSelection(item)
+                        },
                         onOpen = {
                             handlePlay(item, fromBeginning = false)
                         },
@@ -767,6 +1038,9 @@ fun LibraryScreen(
                                 feedbackMessage = "Paylaşım ekranı başlatılamadı."
                             }
                         },
+                        onConvertVideoToAudio = if (!item.isAudio) {
+                            { handleConvertVideoToAudio(item) }
+                        } else null,
                         onSplit30SecWhatsApp = if (!item.isAudio) {
                             { handleSplit30SecForWhatsApp(item) }
                         } else null,
@@ -787,6 +1061,9 @@ fun MediaFileItemCard(
     isCurrentAlarm: Boolean = false,
     isCurrentNotificationSound: Boolean = false,
     savedPositionMs: Int = 0,
+    isMultiSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
     onOpen: () -> Unit,
     onRestartFromBeginning: () -> Unit,
     onOpenOptionsMenu: () -> Unit,
@@ -798,11 +1075,12 @@ fun MediaFileItemCard(
     onRemoveNotificationSound: () -> Unit,
     onOpenExternal: (() -> Unit)? = null,
     onShare: () -> Unit,
+    onConvertVideoToAudio: (() -> Unit)? = null,
     onSplit30SecWhatsApp: (() -> Unit)? = null,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val typeLabel = if (item.isAudio) "MP3 Ses" else "MP4 Video"
+    val typeLabel = if (item.isAudio) "${item.extension} Ses" else "MP4 Video"
     val toneBadges = buildList {
         if (isCurrentRingtone) add("Aktif Zil Sesi")
         if (isCurrentAlarm) add("Aktif Alarm Sesi")
@@ -815,11 +1093,20 @@ fun MediaFileItemCard(
         " • Kaldığınız yer: ${String.format("%02d:%02d", mins, secs)}"
     } else ""
 
-    val accessibleDesc = "$typeLabel$ringtoneBadge: ${item.name}. Boyut: ${item.formattedSize}. Tarih: ${item.formattedDate}$resumeBadge."
+    val selectPrefix = if (isMultiSelectMode) {
+        if (isSelected) "Seçili. " else "Seçili değil. "
+    } else ""
+    val accessibleDesc = "$selectPrefix$typeLabel$ringtoneBadge: ${item.name}. Boyut: ${item.formattedSize}. Tarih: ${item.formattedDate}$resumeBadge."
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isMultiSelectMode && isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            }
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -833,120 +1120,150 @@ fun MediaFileItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Sol/Orta Alan: Dosya bilgisi (Tek öğe olarak okunur, çift dokununca oynatır ve TalkBack Eylemler menüsü içerir)
+                // Sol/Orta Alan: Dosya bilgisi (Tek öğe olarak okunur, çift dokununca oynatır veya çoklu seçimde işaretler)
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable(onClick = onOpen)
+                        .clickable(
+                            onClick = {
+                                if (isMultiSelectMode && onToggleSelect != null) {
+                                    onToggleSelect()
+                                } else {
+                                    onOpen()
+                                }
+                            }
+                        )
                         .semantics {
                             this.contentDescription = accessibleDesc
-                            this.role = Role.Button
-                            val actions = mutableListOf(
-                                CustomAccessibilityAction(
-                                    label = if (savedPositionMs > 5000) "Kaldığım Yerden Oynat" else "Oynat"
-                                ) {
-                                    onOpen()
-                                    true
-                                }
-                            )
-                            if (savedPositionMs > 5000) {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "Baştan Başlat") {
-                                        onRestartFromBeginning()
-                                        true
-                                    }
-                                )
-                            }
-                            actions.add(
-                                CustomAccessibilityAction(label = "Paylaş") {
-                                    onShare()
-                                    true
-                                }
-                            )
-                            if (onSplit30SecWhatsApp != null) {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "WhatsApp Durumu İçin 30 Sn Böl ve Paylaş") {
-                                        onSplit30SecWhatsApp()
-                                        true
-                                    }
-                                )
-                            }
-                            if (!isCurrentRingtone) {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "Zil Sesi Yap") {
-                                        onSetRingtone()
-                                        true
-                                    }
-                                )
+                            if (isMultiSelectMode) {
+                                this.role = Role.Checkbox
+                                this.selected = isSelected
                             } else {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "Zil Sesini Kaldır") {
-                                        onRemoveRingtone()
+                                this.role = Role.Button
+                                val actions = mutableListOf(
+                                    CustomAccessibilityAction(
+                                        label = if (savedPositionMs > 5000) "Kaldığım Yerden Oynat" else "Oynat"
+                                    ) {
+                                        onOpen()
                                         true
                                     }
                                 )
-                            }
-                            if (!isCurrentAlarm) {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "Alarm Sesi Yap") {
-                                        onSetAlarm()
-                                        true
-                                    }
-                                )
-                            } else {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "Alarm Sesini Kaldır") {
-                                        onRemoveAlarm()
-                                        true
-                                    }
-                                )
-                            }
-                            if (!isCurrentNotificationSound) {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "Bildirim Sesi Yap") {
-                                        onSetNotificationSound()
-                                        true
-                                    }
-                                )
-                            } else {
-                                actions.add(
-                                    CustomAccessibilityAction(label = "Bildirim Sesini Kaldır") {
-                                        onRemoveNotificationSound()
-                                        true
-                                    }
-                                )
-                            }
-                            actions.add(
-                                CustomAccessibilityAction(label = "Diğer Seçenekler Menüsü") {
-                                    onOpenOptionsMenu()
-                                    true
+                                if (savedPositionMs > 5000) {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Baştan Başlat") {
+                                            onRestartFromBeginning()
+                                            true
+                                        }
+                                    )
                                 }
-                            )
-                            if (onOpenExternal != null) {
                                 actions.add(
-                                    CustomAccessibilityAction(label = "Harici Oynatıcıda Aç") {
-                                        onOpenExternal()
+                                    CustomAccessibilityAction(label = "Paylaş") {
+                                        onShare()
                                         true
                                     }
                                 )
-                            }
-                            actions.add(
-                                CustomAccessibilityAction(label = "Sil") {
-                                    onDelete()
-                                    true
+                                if (onConvertVideoToAudio != null) {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "İnternetsiz Sese Dönüştür") {
+                                            onConvertVideoToAudio()
+                                            true
+                                        }
+                                    )
                                 }
-                            )
-                            this.customActions = actions
+                                if (onSplit30SecWhatsApp != null) {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "WhatsApp Durumu İçin 30 Sn Böl ve Paylaş") {
+                                            onSplit30SecWhatsApp()
+                                            true
+                                        }
+                                    )
+                                }
+                                if (!isCurrentRingtone) {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Zil Sesi Yap") {
+                                            onSetRingtone()
+                                            true
+                                        }
+                                    )
+                                } else {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Zil Sesini Kaldır") {
+                                            onRemoveRingtone()
+                                            true
+                                        }
+                                    )
+                                }
+                                if (!isCurrentAlarm) {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Alarm Sesi Yap") {
+                                            onSetAlarm()
+                                            true
+                                        }
+                                    )
+                                } else {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Alarm Sesini Kaldır") {
+                                            onRemoveAlarm()
+                                            true
+                                        }
+                                    )
+                                }
+                                if (!isCurrentNotificationSound) {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Bildirim Sesi Yap") {
+                                            onSetNotificationSound()
+                                            true
+                                        }
+                                    )
+                                } else {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Bildirim Sesini Kaldır") {
+                                            onRemoveNotificationSound()
+                                            true
+                                        }
+                                    )
+                                }
+                                actions.add(
+                                    CustomAccessibilityAction(label = "Diğer Seçenekler Menüsü") {
+                                        onOpenOptionsMenu()
+                                        true
+                                    }
+                                )
+                                if (onOpenExternal != null) {
+                                    actions.add(
+                                        CustomAccessibilityAction(label = "Harici Oynatıcıda Aç") {
+                                            onOpenExternal()
+                                            true
+                                        }
+                                    )
+                                }
+                                actions.add(
+                                    CustomAccessibilityAction(label = "Sil") {
+                                        onDelete()
+                                        true
+                                    }
+                                )
+                                this.customActions = actions
+                            }
                         },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = if (item.isAudio) Icons.Default.Audiotrack else Icons.Default.VideoLibrary,
-                        contentDescription = null,
-                        tint = if (item.isAudio) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp)
-                    )
+                    if (isMultiSelectMode) {
+                        Icon(
+                            imageVector = if (isSelected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                            contentDescription = null,
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (item.isAudio) Icons.Default.Audiotrack else Icons.Default.VideoLibrary,
+                            contentDescription = null,
+                            tint = if (item.isAudio) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
 
                     Column(
                         modifier = Modifier
@@ -969,57 +1286,61 @@ fun MediaFileItemCard(
                 }
 
                 // Dosyanın hemen yanında erişilebilir "Diğer Seçenekler" butonu
-                IconButton(
-                    onClick = onOpenOptionsMenu,
-                    modifier = Modifier.semantics {
-                        this.contentDescription = "${item.name} için diğer seçenekler"
-                        this.role = Role.Button
+                if (!isMultiSelectMode) {
+                    IconButton(
+                        onClick = onOpenOptionsMenu,
+                        modifier = Modifier.semantics {
+                            this.contentDescription = "${item.name} için diğer seçenekler"
+                            this.role = Role.Button
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
 
             // Görsel Aksiyon Butonları (Gören kullanıcılar için ekranda görünür, TalkBack taramasından gizlidir)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clearAndSetSemantics { },
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AccessibleButton(
-                    text = "Oynat",
-                    contentDesc = "${item.name} dosyasını oynat",
-                    icon = Icons.Default.PlayArrow,
-                    containerColor = if (item.isAudio) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                    contentColor = if (item.isAudio) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpen
-                )
+            if (!isMultiSelectMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clearAndSetSemantics { },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AccessibleButton(
+                        text = "Oynat",
+                        contentDesc = "${item.name} dosyasını oynat",
+                        icon = Icons.Default.PlayArrow,
+                        containerColor = if (item.isAudio) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                        contentColor = if (item.isAudio) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpen
+                    )
 
-                AccessibleButton(
-                    text = "Paylaş",
-                    contentDesc = "${item.name} dosyasını paylaş",
-                    icon = Icons.Default.Share,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    onClick = onShare
-                )
+                    AccessibleButton(
+                        text = "Paylaş",
+                        contentDesc = "${item.name} dosyasını paylaş",
+                        icon = Icons.Default.Share,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        onClick = onShare
+                    )
 
-                AccessibleButton(
-                    text = "Sil",
-                    contentDesc = "${item.name} dosyasını sil",
-                    icon = Icons.Default.Delete,
-                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
-                    contentColor = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(0.85f),
-                    onClick = onDelete
-                )
+                    AccessibleButton(
+                        text = "Sil",
+                        contentDesc = "${item.name} dosyasını sil",
+                        icon = Icons.Default.Delete,
+                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
+                        contentColor = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(0.85f),
+                        onClick = onDelete
+                    )
+                }
             }
         }
     }

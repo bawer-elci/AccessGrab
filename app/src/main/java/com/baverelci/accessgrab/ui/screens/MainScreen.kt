@@ -29,10 +29,13 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
@@ -79,6 +82,7 @@ import com.baverelci.accessgrab.R
 import com.baverelci.accessgrab.accessibility.AccessibilityHelper
 import com.baverelci.accessgrab.network.SearchResultItem
 import com.baverelci.accessgrab.player.InAppPlayerManager
+import com.baverelci.accessgrab.ui.components.AccessGrabRadioDialog
 import com.baverelci.accessgrab.ui.components.AccessibleButton
 import com.baverelci.accessgrab.ui.components.ClipboardPromptCard
 import com.baverelci.accessgrab.ui.components.DownloadCompletedCard
@@ -110,6 +114,9 @@ fun MainScreen(
     val queueFeedback by viewModel.queueFeedbackMessage.collectAsState()
     val activeAnnouncement by viewModel.activeAnnouncement.collectAsState()
     val activeTranscript by viewModel.activeTranscript.collectAsState()
+    val activeTranscriptUrl by viewModel.activeTranscriptUrl.collectAsState()
+    val isFetchingSummary by viewModel.isFetchingSummary.collectAsState()
+    val activeLyrics by viewModel.activeLyrics.collectAsState()
 
     // Akıllı Geri (Back) Tuşu Yönetimi:
     // Kullanıcı diğer sekmelerdeyse İndir sekmesine döner; detay veya indirme ekranındaysa mevcut arama listesine (ör. 8 şarkıya) geri döner!
@@ -226,6 +233,19 @@ fun MainScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (!activeTranscriptUrl.isNullOrBlank()) {
+                        AccessibleButton(
+                            text = if (isFetchingSummary) "Kısa Özet Çıkarılıyor…" else "Akıllı Kısa Özet Çıkar",
+                            contentDesc = "Uzun videonun en önemli noktalarını maddeler halinde özetle",
+                            icon = Icons.Default.Description,
+                            containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+                            contentColor = MaterialTheme.colorScheme.secondary,
+                            enabled = !isFetchingSummary,
+                            onClick = {
+                                viewModel.fetchVideoSummary(activeTranscriptUrl!!)
+                            }
+                        )
+                    }
                     AccessibleButton(
                         text = "Metni Panoya Kopyala",
                         contentDesc = "Konuşma metnini panoya kopyala",
@@ -251,6 +271,81 @@ fun MainScreen(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     onClick = { viewModel.dismissTranscript() }
+                )
+            },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+
+    // #7 — Şarkı Sözleri (Lyrics) Bilgi Kartı
+    if (activeLyrics != null) {
+        val lyr = activeLyrics!!
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissLyrics() },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lyrics,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Şarkı Sözleri",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val headerText = if (lyr.artist.isNotBlank()) "${lyr.title} • ${lyr.artist}" else lyr.title
+                    if (headerText.isNotBlank()) {
+                        Text(
+                            text = headerText,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    Text(
+                        text = lyr.lyrics,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (lyr.found && lyr.lyrics.isNotBlank()) {
+                        AccessibleButton(
+                            text = "Sözleri Panoya Kopyala",
+                            contentDesc = "Şarkı sözlerini panoya kopyala",
+                            icon = Icons.Default.ContentCopy,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            onClick = {
+                                try {
+                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cb?.setPrimaryClip(ClipData.newPlainText(headerText, lyr.lyrics))
+                                    if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                                    AccessibilityHelper.announce(view, "Şarkı sözleri panoya kopyalandı.")
+                                } catch (_: Exception) {}
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                AccessibleButton(
+                    text = "Kapat",
+                    contentDesc = "Şarkı sözleri penceresini kapat",
+                    icon = Icons.Default.Close,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    onClick = { viewModel.dismissLyrics() }
                 )
             },
             shape = RoundedCornerShape(18.dp),
@@ -428,8 +523,27 @@ fun DownloaderContent(
     val playerState by InAppPlayerManager.state.collectAsState()
     val historyItems by viewModel.prefs.historyItems.collectAsState()
     val isFetchingTranscript by viewModel.isFetchingTranscript.collectAsState()
+    val isFetchingLyrics by viewModel.isFetchingLyrics.collectAsState()
+    val isFetchingSummary by viewModel.isFetchingSummary.collectAsState()
+    val radioStations by viewModel.radioStations.collectAsState()
+    val radioCategory by viewModel.radioCategory.collectAsState()
+    val isLoadingRadios by viewModel.isLoadingRadios.collectAsState()
+    val isRecognizingRadioSong by viewModel.isRecognizingRadioSong.collectAsState()
+    val favoriteRadios by viewModel.prefs.favoriteRadios.collectAsState()
+    val pendingShortcut by viewModel.pendingShortcutAction.collectAsState()
 
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var showRadioDialog by remember { mutableStateOf(false) }
+    var bookmarkRefreshTick by remember { mutableStateOf(0) }
+
+    val currentMediaKey = playerState.currentFile?.name ?: ""
+    val currentBookmarks = remember(currentMediaKey, bookmarkRefreshTick, playerState.isLiveRadio) {
+        if (currentMediaKey.isNotBlank() && !playerState.isLiveRadio) {
+            viewModel.prefs.getBookmarksForMedia(currentMediaKey)
+        } else {
+            emptyList()
+        }
+    }
 
     fun openVideoPopupPlayer(
         title: String,
@@ -518,6 +632,69 @@ fun DownloaderContent(
             }
             else -> {}
         }
+    }
+
+    // #13 — Uygulama Simgesine Uzun Basma Kısayollarını (App Shortcuts) Karşıla
+    LaunchedEffect(pendingShortcut) {
+        when (pendingShortcut) {
+            "FIND_SONG" -> {
+                viewModel.consumeShortcutAction()
+                triggerMusicAssistant()
+            }
+            "OPEN_RADIO" -> {
+                viewModel.consumeShortcutAction()
+                showRadioDialog = true
+                if (radioStations.isEmpty()) viewModel.loadRadioStations("popular")
+            }
+            "PASTE_CLIPBOARD" -> {
+                viewModel.consumeShortcutAction()
+                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cb?.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: ""
+                if (clip.isNotBlank()) {
+                    viewModel.onUrlChanged(clip)
+                    viewModel.fetchMediaInfo(clip)
+                } else {
+                    AccessibilityHelper.announce(view, "Panoda kopyalanmış bir bağlantı bulunamadı.")
+                }
+            }
+        }
+    }
+
+    // #12 & #20 — AccessGrab Canlı Radyo Penceresi
+    if (showRadioDialog) {
+        AccessGrabRadioDialog(
+            stations = radioStations,
+            favoriteStations = favoriteRadios,
+            selectedCategory = radioCategory,
+            isLoading = isLoadingRadios,
+            currentlyPlayingStreamUrl = if (playerState.isLiveRadio) playerState.rawRadioStreamUrl else null,
+            onSelectCategory = { cat ->
+                viewModel.loadRadioStations(cat)
+            },
+            onSearchStations = { q ->
+                viewModel.searchRadioStations(q)
+            },
+            onPlayStation = { station, listContext ->
+                if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                InAppPlayerManager.playLiveRadio(
+                    station = station,
+                    stationList = listContext,
+                    context = context,
+                    prefs = viewModel.prefs
+                )
+                AccessibilityHelper.announce(view, "${station.name} canlı radyo yayını başlatılıyor…")
+                showRadioDialog = false
+            },
+            onToggleFavorite = { station ->
+                val added = viewModel.prefs.toggleFavoriteRadio(station)
+                if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                AccessibilityHelper.announce(
+                    view,
+                    if (added) "${station.name} favori radyolara eklendi." else "${station.name} favori radyolardan çıkarıldı."
+                )
+            },
+            onDismiss = { showRadioDialog = false }
+        )
     }
 
     // İzleme ve İndirme Geçmişim Diyaloğu
@@ -656,15 +833,15 @@ fun DownloaderContent(
                     modifier = Modifier.semantics { heading() }
                 )
                 Text(
-                    text = "12 Platform HD Video & MP3 İndirici + Müzik Asistanı",
+                    text = "HD Video & MP3 İndirici • Müzik Asistanı & Canlı Radyo",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                 )
             }
         }
 
-        // HD Görüntülü Video Oynatıcı Penceresi (Tam Ekran + Önceki/Sonraki + 5 Sn Otomatik Geçiş + İndir)
-        if (playerState.isActive && playerState.isRemotePreview) {
+        // HD Görüntülü Video & Canlı Radyo Oynatıcı Penceresi
+        if (playerState.isActive && (playerState.isRemotePreview || playerState.isLiveRadio)) {
             InAppPlayerCard(
                 playerState = playerState,
                 onTogglePlayPause = { InAppPlayerManager.togglePlayPause() },
@@ -683,7 +860,8 @@ fun DownloaderContent(
                 onNext = {
                     if (InAppPlayerManager.playNext()) {
                         val nextName = InAppPlayerManager.state.value.currentFile?.name ?: ""
-                        AccessibilityHelper.announce(view, "Sonraki videoya geçildi: $nextName")
+                        val label = if (playerState.isLiveRadio) "Sonraki radyoya geçildi" else "Sonraki videoya geçildi"
+                        AccessibilityHelper.announce(view, "$label: $nextName")
                     } else {
                         AccessibilityHelper.announce(view, "Listenin sonundasınız")
                     }
@@ -691,9 +869,10 @@ fun DownloaderContent(
                 onPrevious = {
                     if (InAppPlayerManager.playPrevious()) {
                         val prevName = InAppPlayerManager.state.value.currentFile?.name ?: ""
-                        AccessibilityHelper.announce(view, "Önceki videoya geçildi: $prevName")
+                        val label = if (playerState.isLiveRadio) "Önceki radyoya geçildi" else "Önceki videoya geçildi"
+                        AccessibilityHelper.announce(view, "$label: $prevName")
                     } else {
-                        AccessibilityHelper.announce(view, "İlk videodasınız")
+                        AccessibilityHelper.announce(view, "Listenin başındasınız")
                     }
                 },
                 onCycleSpeed = {
@@ -704,6 +883,18 @@ fun DownloaderContent(
                 onCycleVolumeBoost = {
                     val newBoost = InAppPlayerManager.cycleVolumeBoost()
                     AccessibilityHelper.announce(view, "Ses gücü: %$newBoost")
+                },
+                onCycleSoundProfile = {
+                    val nextProf = InAppPlayerManager.cycleSoundProfile()
+                    AccessibilityHelper.announce(view, "Ses profili: ${nextProf.label}")
+                },
+                onToggleRepeatOne = {
+                    val rep = InAppPlayerManager.toggleRepeatOne()
+                    AccessibilityHelper.announce(view, if (rep) "Tek parça tekrarı açıldı" else "Tek parça tekrarı kapatıldı")
+                },
+                onToggleShuffle = {
+                    val shuf = InAppPlayerManager.toggleShuffle()
+                    AccessibilityHelper.announce(view, if (shuf) "Karışık çalma açıldı" else "Karışık çalma kapatıldı")
                 },
                 onToggleFullscreen = {
                     val nowFs = InAppPlayerManager.toggleFullscreen()
@@ -722,6 +913,47 @@ fun DownloaderContent(
                 onCancelAutoNext = {
                     InAppPlayerManager.cancelAutoNextCountdown()
                     AccessibilityHelper.announce(view, "Otomatik sonraki videoya geçiş iptal edildi")
+                },
+                onReadLyrics = { title ->
+                    viewModel.fetchSongLyrics(title = title, url = playerState.remoteMediaUrl ?: "")
+                },
+                bookmarks = currentBookmarks,
+                onAddBookmark = {
+                    if (currentMediaKey.isNotBlank()) {
+                        viewModel.prefs.addBookmarkForMedia(
+                            mediaKey = currentMediaKey,
+                            positionMs = playerState.currentPositionMs,
+                            formattedTime = playerState.formattedPosition
+                        )
+                        bookmarkRefreshTick += 1
+                        if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                        AccessibilityHelper.announce(view, "${playerState.formattedPosition} saniyesi işaretlendi")
+                    }
+                },
+                onSeekToBookmark = { posMs ->
+                    InAppPlayerManager.seekToMs(posMs)
+                    AccessibilityHelper.announce(view, "İşaretli saniyeye atlandı")
+                },
+                onRemoveBookmark = { posMs ->
+                    if (currentMediaKey.isNotBlank()) {
+                        viewModel.prefs.removeBookmarkForMedia(currentMediaKey, posMs)
+                        bookmarkRefreshTick += 1
+                        AccessibilityHelper.announce(view, "İşaret silindi")
+                    }
+                },
+                onRecognizeRadioSong = { rawRadioUrl ->
+                    viewModel.recognizePlayingRadioSong(rawRadioUrl) { _, _, fullQuery ->
+                        if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                        AccessibilityHelper.announce(
+                            view,
+                            "Radyoda çalan şarkı bulundu: $fullQuery. Aşağıdaki listeden çalabilir veya MP3 indirebilirsiniz."
+                        )
+                    }
+                },
+                isRecognizingRadioSong = isRecognizingRadioSong,
+                onOpenRadioList = {
+                    showRadioDialog = true
+                    if (radioStations.isEmpty()) viewModel.loadRadioStations(radioCategory)
                 },
                 onDownloadRemoteMp4 = { title, url ->
                     InAppPlayerManager.stop()
@@ -748,8 +980,9 @@ fun DownloaderContent(
                     )
                 },
                 onStop = {
+                    val wasRadio = playerState.isLiveRadio
                     InAppPlayerManager.stop()
-                    AccessibilityHelper.announce(view, "Video oynatıcı penceresi kapatıldı")
+                    AccessibilityHelper.announce(view, if (wasRadio) "Canlı radyo kapatıldı" else "Video oynatıcı penceresi kapatıldı")
                 }
             )
         }
@@ -909,6 +1142,20 @@ fun DownloaderContent(
                 )
             }
         }
+
+        // #20 — AccessGrab Canlı Radyo Ana Ekran Butonu
+        AccessibleButton(
+            text = "AccessGrab Radyo (Canlı Radyolar)",
+            contentDesc = "AccessGrab Radyo: Türkü, arabesk, pop, haber, yerel il ve dünya radyolarını canlı dinle",
+            icon = Icons.Default.Radio,
+            containerColor = MaterialTheme.colorScheme.secondary,
+            contentColor = MaterialTheme.colorScheme.onSecondary,
+            onClick = {
+                if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                showRadioDialog = true
+                if (radioStations.isEmpty()) viewModel.loadRadioStations(radioCategory)
+            }
+        )
 
         // Günün Trendleri & İzleme/İndirme Geçmişim Hızlı Erişim Satırı
         Row(
@@ -1082,7 +1329,15 @@ fun DownloaderContent(
                 onReadTranscript = {
                     viewModel.fetchVideoTranscript(media.url)
                 },
-                isFetchingTranscript = isFetchingTranscript
+                isFetchingTranscript = isFetchingTranscript,
+                onReadLyrics = {
+                    viewModel.fetchSongLyrics(title = media.title, artist = media.author, url = media.url)
+                },
+                isFetchingLyrics = isFetchingLyrics,
+                onSummarizeVideo = {
+                    viewModel.fetchVideoSummary(media.url)
+                },
+                isFetchingSummary = isFetchingSummary
             )
         }
 
@@ -1138,6 +1393,12 @@ fun DownloaderContent(
                 },
                 onReadTranscript = { item ->
                     viewModel.fetchVideoTranscript(item.url)
+                },
+                onReadLyrics = { item ->
+                    viewModel.fetchSongLyrics(title = item.title, artist = item.author, url = item.url)
+                },
+                onSummarizeVideo = { item ->
+                    viewModel.fetchVideoSummary(item.url)
                 },
                 getSavedPositionMs = { title ->
                     viewModel.prefs.getSavedPlaybackPosition(title)

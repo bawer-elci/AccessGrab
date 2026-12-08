@@ -130,3 +130,34 @@ data class RelatedRequest(
     @SerializedName("limit") val limit: Int = 8,
     @SerializedName("key") val key: String? = null
 )
+
+data class LyricsRequest(
+    @SerializedName("title") val title: String = "",
+    @SerializedName("artist") val artist: String = "",
+    @SerializedName("url") val url: String = "",
+    @SerializedName("key") val key: String? = null
+)
+
+data class LyricsResponse(
+    @SerializedName("success") val success: Boolean = false,
+    @SerializedName("found") val found: Boolean = false,
+    @SerializedName("title") val title: String = "",
+    @SerializedName("artist") val artist: String = "",
+    @SerializedName("lyrics") val lyrics: String = ""
+)
+
+data class RadioStationItem(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("category") val category: String = "radio",
+    @SerializedName("genre") val genre: String = "Canlı Radyo",
+    @SerializedName("city") val city: String = "Türkiye",
+    @SerializedName("stream_url") val streamUrl: String = ""
+)
+
+data class RadioStationsResponse(
+    @SerializedName("success") val success: Boolean = false,
+    @SerializedName("category") val category: String = "",
+    @SerializedName("query") val query: String = "",
+    @SerializedName("stations") val stations: List<RadioStationItem> = emptyList()
+)

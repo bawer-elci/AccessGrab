@@ -60,9 +60,9 @@ fun AboutScreen(
 
     val versionName = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.0.0"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "3.0.0"
         } catch (_: Exception) {
-            "2.0.0"
+            "3.0.0"
         }
     }
 

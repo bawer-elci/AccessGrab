@@ -22,31 +22,44 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -84,8 +97,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.baverelci.accessgrab.accessibility.AccessibilityHelper
+import com.baverelci.accessgrab.data.BookmarkEntry
 import com.baverelci.accessgrab.player.InAppPlayerManager
 import com.baverelci.accessgrab.player.PlayerState
+import com.baverelci.accessgrab.player.SoundProfile
 import kotlinx.coroutines.delay
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -105,10 +120,21 @@ fun InAppPlayerCard(
     onPrevious: () -> Unit,
     onCycleSpeed: () -> Unit,
     onCycleVolumeBoost: (() -> Unit)? = null,
+    onCycleSoundProfile: (() -> Unit)? = null,
+    onToggleRepeatOne: (() -> Unit)? = null,
+    onToggleShuffle: (() -> Unit)? = null,
     onToggleFullscreen: (() -> Unit)? = null,
     onToggleHdQuality: (() -> Unit)? = null,
     onSkipAutoNextNow: (() -> Unit)? = null,
     onCancelAutoNext: (() -> Unit)? = null,
+    onReadLyrics: ((title: String) -> Unit)? = null,
+    bookmarks: List<BookmarkEntry> = emptyList(),
+    onAddBookmark: (() -> Unit)? = null,
+    onSeekToBookmark: ((Int) -> Unit)? = null,
+    onRemoveBookmark: ((Int) -> Unit)? = null,
+    onRecognizeRadioSong: ((String) -> Unit)? = null,
+    isRecognizingRadioSong: Boolean = false,
+    onOpenRadioList: (() -> Unit)? = null,
     onClip30SecRingtone: (() -> Unit)? = null,
     onDownloadRemoteMp4: ((title: String, url: String) -> Unit)? = null,
     onDownloadRemoteMp3: ((title: String, url: String) -> Unit)? = null,
@@ -123,10 +149,100 @@ fun InAppPlayerCard(
     val headerFocusRequester = remember { FocusRequester() }
     val autoNextFocusRequester = remember { FocusRequester() }
     var showFullscreenControls by remember { mutableStateOf(true) }
+    var showBookmarksDialog by remember { mutableStateOf(false) }
 
-    val isFullscreen = playerState.isFullscreen && !file.isAudio
+    val isFullscreen = playerState.isFullscreen && !file.isAudio && !playerState.isLiveRadio
 
-    // YouTube tarzı Tam Ekran (Fullscreen) ekran döndürme ve sistem çubuğu yönetimi
+    // #10 — İşaretli Saniyeler (Sesli Yer İmleri) Diyaloğu
+    if (showBookmarksDialog) {
+        AlertDialog(
+            onDismissRequest = { showBookmarksDialog = false },
+            title = {
+                Text(
+                    text = "İşaretli Saniyeler (${bookmarks.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { heading() }
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (bookmarks.isEmpty()) {
+                        Text(
+                            text = "Bu medya için henüz işaretlenmiş bir saniye yok. 'Saniyeyi İşaretle' butonuna basarak önemli yerleri kaydedebilirsiniz.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else {
+                        bookmarks.forEach { bm ->
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                showBookmarksDialog = false
+                                                onSeekToBookmark?.invoke(bm.positionMs)
+                                            }
+                                            .semantics {
+                                                this.role = Role.Button
+                                                this.contentDescription = "${bm.label}. Bu saniyeye atlamak için çift dokunun."
+                                            }
+                                    ) {
+                                        Text(
+                                            text = bm.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (onRemoveBookmark != null) {
+                                        IconButton(
+                                            onClick = { onRemoveBookmark(bm.positionMs) },
+                                            modifier = Modifier.semantics {
+                                                this.contentDescription = "${bm.label} işaretini sil"
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                AccessibleButton(
+                    text = "Kapat",
+                    contentDesc = "İşaretli saniyeler penceresini kapat",
+                    icon = Icons.Default.Close,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    onClick = { showBookmarksDialog = false }
+                )
+            },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+
+    // Tam Ekran ekran döndürme ve sistem çubuğu yönetimi
     DisposableEffect(isFullscreen, playerState.videoWidth, playerState.videoHeight) {
         val window = activity?.window
         if (isFullscreen && activity != null && window != null) {
@@ -153,7 +269,6 @@ fun InAppPlayerCard(
         }
     }
 
-    // Yeni bir medya açıldığında veya Tam Ekran değiştirildiğinde TalkBack odağını başlığa güvenle taşı
     LaunchedEffect(file.name, isFullscreen) {
         showFullscreenControls = true
         delay(180)
@@ -162,7 +277,6 @@ fun InAppPlayerCard(
         } catch (_: Exception) {}
     }
 
-    // 5 Saniyelik Otomatik Sonraki Videoya Geçiş sayacı başladığında TalkBack ile seslendir ve odağı taşı
     val countdownSec = playerState.autoNextCountdownSec
     LaunchedEffect(countdownSec != null) {
         if (countdownSec != null) {
@@ -180,7 +294,9 @@ fun InAppPlayerCard(
 
     val statusText = when {
         countdownSec != null -> "${countdownSec} sn sonra sıradakine geçiliyor"
-        playerState.isBuffering -> "HD Video Açılıyor…"
+        playerState.isBuffering && playerState.isLiveRadio -> "Canlı Radyo Bağlanıyor…"
+        playerState.isBuffering -> "Medya Açılıyor…"
+        playerState.isPlaying && playerState.isLiveRadio -> "CANLI YAYIN"
         playerState.isPlaying -> "Oynatılıyor"
         else -> "Duraklatıldı"
     }
@@ -196,16 +312,15 @@ fun InAppPlayerCard(
 
     val queueBadge = if (playerState.queuePositionText.isNotBlank()) " (${playerState.queuePositionText})" else ""
     val modeTitle = when {
+        playerState.isLiveRadio -> "AccessGrab Canlı Radyo$queueBadge"
         playerState.isRemotePreview && file.isAudio -> "Canlı Ses Oynatıcı$queueBadge"
-        playerState.isRemotePreview -> "${playerState.qualityLabel} Video Oynatıcı$queueBadge"
-        file.isAudio -> "MP3 Ses Oynatıcı$queueBadge"
+        playerState.isRemotePreview -> "Video Oynatıcı$queueBadge"
+        file.isAudio -> "Ses Oynatıcı$queueBadge"
         else -> "MP4 Video Oynatıcı$queueBadge"
     }
 
-    // ÖNEMLİ ERİŞİLEBİLİRLİK KURALI: Başlık ve buton açıklamaları saniye sayacıyla (400ms) değişmez;
-    // böylece TalkBack odağı asla zıplamaz veya susmaz!
     val stableHeaderDesc = "$modeTitle, $statusText: ${file.name}. " +
-        "Hız: ${playerState.formattedSpeed}, Ses: ${playerState.formattedBoost}."
+        "Efekt: ${playerState.soundProfile.label}, Ses: ${playerState.formattedBoost}."
 
     Dialog(
         onDismissRequest = {
@@ -222,7 +337,6 @@ fun InAppPlayerCard(
             decorFitsSystemWindows = !isFullscreen
         )
     ) {
-        // Tam ekrandayken telefonun Geri tuşuna basılırsa videoyu kapatmak yerine Tam Ekrandan çıkar (YouTube davranışı)
         BackHandler(enabled = isFullscreen && onToggleFullscreen != null) {
             onToggleFullscreen?.invoke()
         }
@@ -237,10 +351,9 @@ fun InAppPlayerCard(
             } else {
                 modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 14.dp)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
             }
         ) {
-            // Tekil SurfaceView bileşeni: Normal ve Tam Ekran arasında Surface kaybolmadan kesintisiz geçiş sağlar
             @Composable
             fun VideoSurfaceBox(boxModifier: Modifier) {
                 Box(
@@ -297,7 +410,6 @@ fun InAppPlayerCard(
                 }
             }
 
-            // 5 Saniyelik Otomatik Sonraki Videoya Geçiş Bilgi Kartı
             @Composable
             fun AutoNextBanner() {
                 if (countdownSec != null) {
@@ -368,9 +480,6 @@ fun InAppPlayerCard(
             }
 
             if (isFullscreen) {
-                // =========================================================================
-                // YOUTUBE TARZI TAM EKRAN (FULLSCREEN) GÖRÜNÜMÜ — %100 TALKBACK UYUMLU
-                // =========================================================================
                 Box(modifier = Modifier.fillMaxSize()) {
                     VideoSurfaceBox(boxModifier = Modifier.fillMaxSize())
 
@@ -382,7 +491,6 @@ fun InAppPlayerCard(
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // Üst Bar: Video Başlığı ve Tam Ekrandan Çık / Kapat
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -417,10 +525,8 @@ fun InAppPlayerCard(
                                 }
                             }
 
-                            // Ortada varsa 5 sn otomatik geçiş bildirimi
                             AutoNextBanner()
 
-                            // Alt Bar: Süre + Önceki / 10sn Geri / Duraklat-Oynat / 10sn İleri / Sonraki
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -448,7 +554,7 @@ fun InAppPlayerCard(
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "${playerState.qualityLabel} • ${playerState.formattedSpeed}",
+                                        text = "${playerState.soundProfile.label} • ${playerState.formattedSpeed}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = Color.White
                                     )
@@ -515,16 +621,16 @@ fun InAppPlayerCard(
                 }
             } else {
                 // =========================================================================
-                // STANDART PENCERE GÖRÜNÜMÜ (HD Video + Tam Ekran + Önceki/Sonraki + İndir)
+                // STANDART PENCERE GÖRÜNÜMÜ (Radyo + Video + Ekolayzır + Döngü + Yer İmi + Sözler)
                 // =========================================================================
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // 1. Başlık ve Durum Özeti (Kararlı TalkBack odağı ve Eylemler menüsü)
+                    // 1. Başlık ve Durum Özeti
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -543,7 +649,7 @@ fun InAppPlayerCard(
                                 )
                                 if (playerState.hasNext) {
                                     actions.add(
-                                        CustomAccessibilityAction("Sonraki Videoya Geç") {
+                                        CustomAccessibilityAction(if (playerState.isLiveRadio) "Sonraki Radyoya Geç" else "Sonraki Medyaya Geç") {
                                             onNext()
                                             true
                                         }
@@ -551,80 +657,53 @@ fun InAppPlayerCard(
                                 }
                                 if (playerState.hasPrevious) {
                                     actions.add(
-                                        CustomAccessibilityAction("Önceki Videoya Geç") {
+                                        CustomAccessibilityAction(if (playerState.isLiveRadio) "Önceki Radyoya Geç" else "Önceki Medyaya Geç") {
                                             onPrevious()
                                             true
                                         }
                                     )
                                 }
-                                if (!file.isAudio && onToggleFullscreen != null) {
+                                if (onCycleSoundProfile != null) {
                                     actions.add(
-                                        CustomAccessibilityAction("Tam Ekrana Geç") {
-                                            onToggleFullscreen()
+                                        CustomAccessibilityAction("Ses Profilini Değiştir (${playerState.soundProfile.label})") {
+                                            onCycleSoundProfile()
                                             true
                                         }
                                     )
                                 }
-                                actions.add(
-                                    CustomAccessibilityAction("10 Saniye İleri Sar") {
-                                        onSeekForward()
-                                        true
-                                    }
-                                )
-                                actions.add(
-                                    CustomAccessibilityAction("10 Saniye Geri Sar") {
-                                        onSeekBackward()
-                                        true
-                                    }
-                                )
-                                actions.add(
-                                    CustomAccessibilityAction("Hızlandır (${playerState.formattedSpeed})") {
-                                        onCycleSpeed()
-                                        true
-                                    }
-                                )
-                                if (onCycleVolumeBoost != null) {
-                                    actions.add(
-                                        CustomAccessibilityAction("Sesi Güçlendir (${playerState.formattedBoost})") {
-                                            onCycleVolumeBoost()
-                                            true
-                                        }
-                                    )
-                                }
-                                val remoteUrl = playerState.remoteMediaUrl
-                                if (playerState.isRemotePreview && !remoteUrl.isNullOrBlank()) {
-                                    if (onDownloadRemoteMp3 != null) {
+                                if (!playerState.isLiveRadio) {
+                                    if (!file.isAudio && onToggleFullscreen != null) {
                                         actions.add(
-                                            CustomAccessibilityAction("Sesi İndir (MP3)") {
-                                                onDownloadRemoteMp3(file.name, remoteUrl)
+                                            CustomAccessibilityAction("Tam Ekrana Geç") {
+                                                onToggleFullscreen()
                                                 true
                                             }
                                         )
                                     }
-                                    if (onDownloadRemoteMp4 != null) {
+                                    if (onToggleRepeatOne != null) {
                                         actions.add(
-                                            CustomAccessibilityAction("Videoyu İndir (MP4)") {
-                                                onDownloadRemoteMp4(file.name, remoteUrl)
+                                            CustomAccessibilityAction(if (playerState.isRepeatOne) "Tekli Döngüyü Kapat" else "Bu Parçayı Tekrar Çal (Döngü)") {
+                                                onToggleRepeatOne()
                                                 true
                                             }
                                         )
                                     }
-                                }
-                                if (!playerState.isRemotePreview && onClip30SecRingtone != null) {
-                                    actions.add(
-                                        CustomAccessibilityAction("Bu Saniyeden 30 Saniye Kesip Zil Sesi Yap") {
-                                            onClip30SecRingtone()
-                                            true
-                                        }
-                                    )
-                                }
-                                if (onRestartFromBeginning != null) {
-                                    actions.add(
-                                        CustomAccessibilityAction("Baştan Başlat") {
-                                            onRestartFromBeginning()
-                                            true
-                                        }
-                                    )
+                                    if (onAddBookmark != null) {
+                                        actions.add(
+                                            CustomAccessibilityAction("Bu Saniyeyi İşaretle (Yer İmi)") {
+                                                onAddBookmark()
+                                                true
+                                            }
+                                        )
+                                    }
+                                    if (onReadLyrics != null) {
+                                        actions.add(
+                                            CustomAccessibilityAction("Şarkı Sözlerini Oku") {
+                                                onReadLyrics(file.name)
+                                                true
+                                            }
+                                        )
+                                    }
                                 }
                                 actions.add(
                                     CustomAccessibilityAction("Pencereyi Kapat") {
@@ -642,7 +721,7 @@ fun InAppPlayerCard(
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = file.name,
                                 style = MaterialTheme.typography.titleLarge,
@@ -650,14 +729,20 @@ fun InAppPlayerCard(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (playerState.isLiveRadio && playerState.radioSubtitle.isNotBlank()) {
+                                Text(
+                                    text = playerState.radioSubtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
                         }
                     }
 
-                    // 2. 5 Saniyelik Otomatik Sonraki Videoya Geçiş Kartı (Video bittiğinde görünür)
                     AutoNextBanner()
 
-                    // 3. Görüntü Alanı (HD SurfaceView)
-                    if (!file.isAudio) {
+                    // Görüntü veya Ses/Radyo İkonu
+                    if (!file.isAudio && !playerState.isLiveRadio) {
                         VideoSurfaceBox(
                             boxModifier = Modifier
                                 .fillMaxWidth()
@@ -668,7 +753,7 @@ fun InAppPlayerCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(92.dp)
+                                .height(84.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f))
                                 .clearAndSetSemantics { },
@@ -677,83 +762,85 @@ fun InAppPlayerCard(
                             if (playerState.isBuffering) {
                                 CircularProgressIndicator(
                                     color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(42.dp)
+                                    modifier = Modifier.size(40.dp)
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Default.Audiotrack,
+                                    imageVector = if (playerState.isLiveRadio) Icons.Default.Radio else Icons.Default.Audiotrack,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(44.dp)
                                 )
                             }
                         }
                     }
 
-                    // 4. Süre Çubuğu (Yalnızca üzerine gelindiğinde okunan, odak çalmayan semantik yapı)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {
-                                this.contentDescription = "Geçen süre: ${playerState.formattedPosition}, Toplam süre: ${playerState.formattedDuration}"
-                            }
-                    ) {
-                        if (playerState.isBuffering) {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clearAndSetSemantics { },
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                                strokeCap = StrokeCap.Round
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                progress = { progressFraction },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clearAndSetSemantics { },
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                                strokeCap = StrokeCap.Round
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
+                    // Süre Çubuğu (Radyo harici)
+                    if (!playerState.isLiveRadio) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clearAndSetSemantics { },
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .semantics(mergeDescendants = true) {
+                                    this.contentDescription = "Geçen süre: ${playerState.formattedPosition}, Toplam süre: ${playerState.formattedDuration}"
+                                }
                         ) {
-                            Text(
-                                text = playerState.formattedPosition,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${playerState.formattedSpeed} • ${playerState.formattedBoost}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = playerState.formattedDuration,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            if (playerState.isBuffering) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clearAndSetSemantics { },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                    strokeCap = StrokeCap.Round
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clearAndSetSemantics { },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                    strokeCap = StrokeCap.Round
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clearAndSetSemantics { },
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = playerState.formattedPosition,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${playerState.soundProfile.label} • ${playerState.formattedSpeed}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = playerState.formattedDuration,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
 
-                    // 5. YouTube Tarzı Ana Kontroller: Önceki Video | Duraklat / Oynat | Sonraki Video
+                    // Ana Kontroller: Önceki | Duraklat / Oynat | Sonraki
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AccessibleButton(
                             text = "Önceki",
-                            contentDesc = "Önceki videoya geç",
+                            contentDesc = if (playerState.isLiveRadio) "Önceki radyoya geç" else "Önceki medyaya geç",
                             icon = Icons.Default.SkipPrevious,
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -764,7 +851,7 @@ fun InAppPlayerCard(
 
                         AccessibleButton(
                             text = if (playerState.isPlaying) "Duraklat" else "Oynat",
-                            contentDesc = if (playerState.isPlaying) "Medyayı duraklat" else "Medyayı oynat",
+                            contentDesc = if (playerState.isPlaying) "Yayını duraklat" else "Oynatmaya devam et",
                             icon = if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -775,7 +862,7 @@ fun InAppPlayerCard(
 
                         AccessibleButton(
                             text = "Sonraki",
-                            contentDesc = if (!playerState.nextTitle.isNullOrBlank()) "Sonraki videoya geç: ${playerState.nextTitle}" else "Sonraki videoya geç",
+                            contentDesc = if (!playerState.nextTitle.isNullOrBlank()) "Sonrakine geç: ${playerState.nextTitle}" else "Sonrakine geç",
                             icon = Icons.Default.SkipNext,
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -785,151 +872,270 @@ fun InAppPlayerCard(
                         )
                     }
 
-                    // 6. 10 Sn Geri | 10 Sn İleri | Tam Ekrana Geç
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AccessibleButton(
-                            text = "10 Sn Geri",
-                            contentDesc = "10 saniye geri sar",
-                            icon = Icons.Default.Replay10,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            enabled = !playerState.isBuffering,
-                            onClick = onSeekBackward
-                        )
-
-                        AccessibleButton(
-                            text = "10 Sn İleri",
-                            contentDesc = "10 saniye ileri sar",
-                            icon = Icons.Default.Forward10,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            enabled = !playerState.isBuffering,
-                            onClick = onSeekForward
-                        )
-                    }
-
-                    // Tam Ekrana Geç ve HD Kalite Seçimi Satırı
-                    if (!file.isAudio && onToggleFullscreen != null) {
+                    // CANLI RADYO ÖZEL KONTROLLERİ
+                    if (playerState.isLiveRadio) {
+                        val rawStream = playerState.rawRadioStreamUrl
+                        if (!rawStream.isNullOrBlank() && onRecognizeRadioSong != null) {
+                            AccessibleButton(
+                                text = if (isRecognizingRadioSong) "Radyodaki Şarkı Aranıyor…" else "Radyoda Çalan Bu Şarkıyı Bul & İndir",
+                                contentDesc = "Şu an bu radyoda çalan şarkıyı mikrofon kullanmadan doğrudan yayından tanı ve indirme listesini aç",
+                                icon = Icons.Default.GraphicEq,
+                                containerColor = MaterialTheme.colorScheme.tertiary,
+                                contentColor = MaterialTheme.colorScheme.onTertiary,
+                                enabled = !isRecognizingRadioSong,
+                                onClick = { onRecognizeRadioSong(rawStream) }
+                            )
+                        }
+                        if (onOpenRadioList != null) {
+                            AccessibleButton(
+                                text = "Başka Radyo Seç (Radyo Listesi)",
+                                contentDesc = "Radyo istasyonları ve şehir arama listesini aç",
+                                icon = Icons.Default.Radio,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                onClick = onOpenRadioList
+                            )
+                        }
+                    } else {
+                        // VİDEO & MÜZİK İLERİ / GERİ SARMA
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             AccessibleButton(
-                                text = "Tam Ekrana Geç",
-                                contentDesc = "Videoyu YouTube gibi tam ekranda aç",
-                                icon = Icons.Default.Fullscreen,
-                                containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
-                                contentColor = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.weight(1.25f),
-                                onClick = onToggleFullscreen
+                                text = "10 Sn Geri",
+                                contentDesc = "10 saniye geri sar",
+                                icon = Icons.Default.Replay10,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                                enabled = !playerState.isBuffering,
+                                onClick = onSeekBackward
                             )
 
-                            if (playerState.isRemotePreview && onToggleHdQuality != null) {
+                            AccessibleButton(
+                                text = "10 Sn İleri",
+                                contentDesc = "10 saniye ileri sar",
+                                icon = Icons.Default.Forward10,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                                enabled = !playerState.isBuffering,
+                                onClick = onSeekForward
+                            )
+                        }
+
+                        // #2 — Tekrar Çal (Tekli Döngü) & Karışık Çal (Shuffle)
+                        if (onToggleRepeatOne != null || onToggleShuffle != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (onToggleRepeatOne != null) {
+                                    AccessibleButton(
+                                        text = if (playerState.isRepeatOne) "✓ Tekrar Açık" else "Tekrarla",
+                                        contentDesc = "Tek parça döngüsü şu an ${if (playerState.isRepeatOne) "açık" else "kapalı"}. Değiştirmek için çift dokunun.",
+                                        icon = if (playerState.isRepeatOne) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                        containerColor = if (playerState.isRepeatOne) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = if (playerState.isRepeatOne) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleRepeatOne
+                                    )
+                                }
+                                if (onToggleShuffle != null) {
+                                    AccessibleButton(
+                                        text = if (playerState.isShuffleEnabled) "✓ Karışık Açık" else "Karışık Çal",
+                                        contentDesc = "Karışık çalma modu şu an ${if (playerState.isShuffleEnabled) "açık" else "kapalı"}. Değiştirmek için çift dokunun.",
+                                        icon = Icons.Default.Shuffle,
+                                        containerColor = if (playerState.isShuffleEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = if (playerState.isShuffleEnabled) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onToggleShuffle
+                                    )
+                                }
+                            }
+                        }
+
+                        // Tam Ekrana Geç ve Görüntü Kalitesi
+                        if (!file.isAudio && onToggleFullscreen != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 AccessibleButton(
-                                    text = playerState.qualityLabel,
-                                    contentDesc = "Video görüntü kalitesini değiştir. Şu an: ${playerState.qualityLabel}",
-                                    icon = Icons.Default.Hd,
-                                    containerColor = if (playerState.isHdQuality) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = if (playerState.isHdQuality) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(0.95f),
-                                    onClick = onToggleHdQuality
+                                    text = "Tam Ekrana Geç",
+                                    contentDesc = "Videoyu tam ekranda aç",
+                                    icon = Icons.Default.Fullscreen,
+                                    containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
+                                    contentColor = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.weight(1.25f),
+                                    onClick = onToggleFullscreen
                                 )
+
+                                if (playerState.isRemotePreview && onToggleHdQuality != null) {
+                                    AccessibleButton(
+                                        text = playerState.qualityLabel,
+                                        contentDesc = "Video görüntü kalitesini değiştir. Şu an: ${playerState.qualityLabel}",
+                                        icon = Icons.Default.Hd,
+                                        containerColor = if (playerState.isHdQuality) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = if (playerState.isHdQuality) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.95f),
+                                        onClick = onToggleHdQuality
+                                    )
+                                }
+                            }
+                        }
+
+                        // Canlı Video Penceresinden Doğrudan İndir Butonları
+                        val remoteUrl = playerState.remoteMediaUrl
+                        if (playerState.isRemotePreview && !remoteUrl.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (onDownloadRemoteMp3 != null) {
+                                    AccessibleButton(
+                                        text = "MP3 İndir",
+                                        contentDesc = "${file.name} medyasını MP3 ses olarak indir",
+                                        icon = Icons.Default.Download,
+                                        containerColor = MaterialTheme.colorScheme.secondary,
+                                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onDownloadRemoteMp3(file.name, remoteUrl) }
+                                    )
+                                }
+                                if (onDownloadRemoteMp4 != null) {
+                                    AccessibleButton(
+                                        text = "MP4 Video İndir",
+                                        contentDesc = "${file.name} videosunu MP4 olarak indir",
+                                        icon = Icons.Default.VideoLibrary,
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onDownloadRemoteMp4(file.name, remoteUrl) }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // 7. Canlı Video Penceresinin İçinden Doğrudan İndir Butonları (Arama listesini kaybetmeden!)
-                    val remoteUrl = playerState.remoteMediaUrl
-                    if (playerState.isRemotePreview && !remoteUrl.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (onDownloadRemoteMp3 != null) {
-                                AccessibleButton(
-                                    text = "MP3 İndir",
-                                    contentDesc = "${file.name} medyasını MP3 ses olarak indir",
-                                    icon = Icons.Default.Download,
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onDownloadRemoteMp3(file.name, remoteUrl) }
-                                )
-                            }
-                            if (onDownloadRemoteMp4 != null) {
-                                AccessibleButton(
-                                    text = "MP4 Video İndir",
-                                    contentDesc = "${file.name} videosunu HD MP4 olarak indir",
-                                    icon = Icons.Default.VideoLibrary,
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onDownloadRemoteMp4(file.name, remoteUrl) }
-                                )
-                            }
-                        }
-                    }
-
-                    // 8. Hızlandır ve %200 Ses Güçlendirici Satırı
+                    // #8 — Donanımsal Bas & Ekolayzır Ses Profili + %200 Ses Güçlendirici
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        AccessibleButton(
-                            text = "Hız (${playerState.formattedSpeed})",
-                            contentDesc = "Oynatma hızını değiştir. Şu anki hız: ${playerState.formattedSpeed}",
-                            icon = Icons.Default.Speed,
-                            containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
-                            contentColor = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.weight(1f),
-                            onClick = onCycleSpeed
-                        )
+                        if (onCycleSoundProfile != null) {
+                            val isActiveEq = playerState.soundProfile != SoundProfile.NORMAL
+                            AccessibleButton(
+                                text = "Efekt: ${playerState.soundProfile.label}",
+                                contentDesc = "Bas ve ekolayzır ses profilini değiştir. Şu an: ${playerState.soundProfile.label}",
+                                icon = Icons.Default.Equalizer,
+                                containerColor = if (isActiveEq) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = if (isActiveEq) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1.15f),
+                                onClick = onCycleSoundProfile
+                            )
+                        }
 
                         if (onCycleVolumeBoost != null) {
                             AccessibleButton(
                                 text = "Ses (%${playerState.volumeBoostPercent})",
-                                contentDesc = "Sesi güçlendir. Şu anki seviye: ${playerState.formattedBoost}",
+                                contentDesc = "Sesi güçlendir. Şu an: ${playerState.formattedBoost}",
                                 icon = Icons.Default.VolumeUp,
                                 containerColor = if (playerState.volumeBoostPercent > 100) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = if (playerState.volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(0.95f),
                                 onClick = onCycleVolumeBoost
                             )
                         }
                     }
 
-                    // 9. Kütüphane İçi Ek Kontroller (30 Sn Zil Sesi Kesici & Baştan Başlat)
-                    if (!playerState.isRemotePreview && onClip30SecRingtone != null) {
-                        AccessibleButton(
-                            text = "Bu Saniyeden 30 Sn Zil Sesi Yap",
-                            contentDesc = "Şu an çalan saniyeden itibaren 30 saniyelik bölümü kes ve telefon zil sesi yap",
-                            icon = Icons.Default.ContentCut,
-                            containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
-                            contentColor = MaterialTheme.colorScheme.tertiary,
-                            onClick = onClip30SecRingtone
-                        )
+                    if (!playerState.isLiveRadio) {
+                        // Hız + #7 Şarkı Sözleri Satırı
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AccessibleButton(
+                                text = "Hız (${playerState.formattedSpeed})",
+                                contentDesc = "Oynatma hızını değiştir. Şu an: ${playerState.formattedSpeed}",
+                                icon = Icons.Default.Speed,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(0.9f),
+                                onClick = onCycleSpeed
+                            )
+
+                            if (onReadLyrics != null) {
+                                AccessibleButton(
+                                    text = "Şarkı Sözleri",
+                                    contentDesc = "${file.name} parçasının şarkı sözlerini aç ve oku",
+                                    icon = Icons.Default.Lyrics,
+                                    containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+                                    contentColor = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.weight(1.1f),
+                                    onClick = { onReadLyrics(file.name) }
+                                )
+                            }
+                        }
+
+                        // #10 — Saniye İşaretleme (Sesli Yer İmi) Satırı
+                        if (onAddBookmark != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AccessibleButton(
+                                    text = "Saniyeyi İşaretle",
+                                    contentDesc = "Şu anki saniyeye sesli yer imi koy",
+                                    icon = Icons.Default.BookmarkAdd,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1.1f),
+                                    enabled = !playerState.isBuffering,
+                                    onClick = onAddBookmark
+                                )
+
+                                AccessibleButton(
+                                    text = "İşaretler (${bookmarks.size})",
+                                    contentDesc = "İşaretlenen saniyeleri listele ve istediğin yere atla (${bookmarks.size} işaret)",
+                                    icon = Icons.Default.Bookmark,
+                                    containerColor = if (bookmarks.isNotEmpty()) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (bookmarks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(0.95f),
+                                    onClick = { showBookmarksDialog = true }
+                                )
+                            }
+                        }
+
+                        // Kütüphane İçi 30 Sn Zil Sesi Kesici & Baştan Başlat
+                        if (!playerState.isRemotePreview && onClip30SecRingtone != null) {
+                            AccessibleButton(
+                                text = "Bu Saniyeden 30 Sn Zil Sesi Yap",
+                                contentDesc = "Şu an çalan saniyeden itibaren 30 saniyelik bölümü kes ve telefon zil sesi yap",
+                                icon = Icons.Default.ContentCut,
+                                containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
+                                contentColor = MaterialTheme.colorScheme.tertiary,
+                                onClick = onClip30SecRingtone
+                            )
+                        }
+
+                        if (onRestartFromBeginning != null) {
+                            AccessibleButton(
+                                text = "En Baştan Başlat",
+                                contentDesc = "Medyayı sıfırıncı saniyeden yeniden başlat",
+                                icon = Icons.Default.Replay,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                onClick = onRestartFromBeginning
+                            )
+                        }
                     }
 
-                    if (onRestartFromBeginning != null) {
-                        AccessibleButton(
-                            text = "En Baştan Başlat",
-                            contentDesc = "Medyayı sıfırıncı saniyeden yeniden başlat",
-                            icon = Icons.Default.Replay,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            onClick = onRestartFromBeginning
-                        )
-                    }
-
-                    // 10. Pencereyi Kapat Düğmesi
+                    // Pencereyi Kapat Düğmesi
                     AccessibleButton(
                         text = "Pencereyi Kapat",
-                        contentDesc = "Oynatıcı penceresini kapat ve mevcut listeye dön",
+                        contentDesc = "Oynatıcı penceresini kapat",
                         icon = Icons.Default.Close,
                         containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
                         contentColor = MaterialTheme.colorScheme.error,

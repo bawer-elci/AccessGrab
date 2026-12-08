@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Card
@@ -48,6 +50,10 @@ fun QualitySelectorCard(
     onPreviewListen: (() -> Unit)? = null,
     onReadTranscript: (() -> Unit)? = null,
     isFetchingTranscript: Boolean = false,
+    onReadLyrics: (() -> Unit)? = null,
+    isFetchingLyrics: Boolean = false,
+    onSummarizeVideo: (() -> Unit)? = null,
+    isFetchingSummary: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -70,6 +76,38 @@ fun QualitySelectorCard(
                 contentColor = MaterialTheme.colorScheme.tertiary,
                 onClick = onPreviewListen
             )
+        }
+
+        if (onReadLyrics != null || onSummarizeVideo != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (onReadLyrics != null) {
+                    AccessibleButton(
+                        text = if (isFetchingLyrics) "Sözler Aranıyor…" else "Şarkı Sözleri",
+                        contentDesc = "${media.title} için şarkı sözlerini bilgi kartında aç ve oku",
+                        icon = Icons.Default.Lyrics,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        enabled = !isFetchingLyrics,
+                        modifier = Modifier.weight(1f),
+                        onClick = onReadLyrics
+                    )
+                }
+                if (onSummarizeVideo != null) {
+                    AccessibleButton(
+                        text = if (isFetchingSummary) "Özetleniyor…" else "Kısa Özet Çıkar",
+                        contentDesc = "${media.title} videosunun akıllı kısa özetini maddeler halinde çıkar",
+                        icon = Icons.Default.Description,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.tertiary,
+                        enabled = !isFetchingSummary,
+                        modifier = Modifier.weight(1f),
+                        onClick = onSummarizeVideo
+                    )
+                }
+            }
         }
 
         if (onReadTranscript != null) {

@@ -18,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAddCheck
@@ -68,6 +70,8 @@ fun SearchResultsCard(
     onDirectDownload: (item: SearchResultItem, format: String, quality: String) -> Unit,
     onDownloadAllList: ((format: String, quality: String) -> Unit)? = null,
     onReadTranscript: ((SearchResultItem) -> Unit)? = null,
+    onReadLyrics: ((SearchResultItem) -> Unit)? = null,
+    onSummarizeVideo: ((SearchResultItem) -> Unit)? = null,
     getSavedPositionMs: ((String) -> Int)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -168,6 +172,34 @@ fun SearchResultsCard(
                             onDirectDownload(item, "mp4", "1080")
                         }
                     )
+                    if (onReadLyrics != null) {
+                        AccessibleButton(
+                            text = "Şarkı Sözlerini Oku",
+                            contentDesc = "${target.title} için şarkı sözlerini bilgi kartında oku",
+                            icon = Icons.Default.Lyrics,
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            onClick = {
+                                val item = target
+                                selectedMenuResult = null
+                                onReadLyrics(item)
+                            }
+                        )
+                    }
+                    if (onSummarizeVideo != null) {
+                        AccessibleButton(
+                            text = "Videonun Kısa Özetini Çıkar",
+                            contentDesc = "${target.title} videosunun akıllı kısa özetini maddeler halinde çıkar",
+                            icon = Icons.Default.Description,
+                            containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                            contentColor = MaterialTheme.colorScheme.secondary,
+                            onClick = {
+                                val item = target
+                                selectedMenuResult = null
+                                onSummarizeVideo(item)
+                            }
+                        )
+                    }
                     if (onReadTranscript != null) {
                         AccessibleButton(
                             text = "Konuşma Metnini / Altyazıyı Oku",
@@ -351,6 +383,22 @@ fun SearchResultsCard(
                                             true
                                         }
                                     )
+                                    if (onReadLyrics != null) {
+                                        actions.add(
+                                            CustomAccessibilityAction("Şarkı Sözlerini Oku") {
+                                                onReadLyrics(item)
+                                                true
+                                            }
+                                        )
+                                    }
+                                    if (onSummarizeVideo != null) {
+                                        actions.add(
+                                            CustomAccessibilityAction("Videonun Kısa Özetini Çıkar") {
+                                                onSummarizeVideo(item)
+                                                true
+                                            }
+                                        )
+                                    }
                                     if (onReadTranscript != null) {
                                         actions.add(
                                             CustomAccessibilityAction("Konuşma Metnini / Altyazıyı Oku") {

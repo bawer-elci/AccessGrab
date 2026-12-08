@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Mimari-MVVM-success?style=for-the-badge" alt="MVVM" />
   <img src="https://img.shields.io/badge/TalkBack-%25100%20Eri%C5%9Fibillik-00C853?style=for-the-badge" alt="TalkBack" />
   <img src="https://img.shields.io/badge/Lisans-GPLv3-blue?style=for-the-badge" alt="Lisans GPLv3" />
-  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.5.0-orange?style=for-the-badge" alt="Version" />
+  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v3.0.0-orange?style=for-the-badge" alt="Version" />
 </p>
 
 ---
@@ -27,13 +27,18 @@ Uygulama; medya indirme süreçlerini, canlı ilerleme durumlarını ve dosya y�
 
 ---
 
-## 🚀 Öne Çıkan Özellikler (v2.5.0)
+## 🚀 Öne Çıkan Özellikler (v3.0.0)
 
-- **12 Çoklu Platform Desteği:** YouTube (Video, Shorts, Müzik, Oynatma Listesi), Instagram (Hikayeler / Stories, Öne Çıkanlar / Highlights, Reels, Gönderiler), TikTok (Filigransız HD), X / Twitter (Video, GIF, `t.co`), Facebook, SoundCloud, Pinterest (`pin.it`), Reddit (`v.redd.it`), Threads, Dailymotion, Vimeo ve Twitch kliplerini tek dokunuşla MP4 veya MP3 olarak indirme.
+- **AccessGrab Canlı Radyo & Radyodaki Şarkıyı Bulma:** Ana ekrandaki **AccessGrab Radyo** butonuyla Türkü, Arabesk, Türkçe Pop, Haber, Kur'an & Tasavvuf, Nostalji kategorilerini, yerel il ve dünya radyolarını ekran kapalıyken bile kesintisiz dinleme, favorilere ekleme ve **"Radyoda Çalan Bu Şarkıyı Bul & İndir"** ile yayını kesmeden şarkıyı tanıyıp indirme.
+- **Geniş Sosyal Medya Desteği:** YouTube (Video, Shorts, Müzik, Oynatma Listesi), Instagram (Hikayeler / Stories, Öne Çıkanlar / Highlights, Reels, Gönderiler), TikTok (Filigransız HD), X / Twitter (Video, GIF, `t.co`), Facebook, SoundCloud, Pinterest (`pin.it`), Reddit (`v.redd.it`), Threads, Dailymotion, Vimeo ve Twitch kliplerini tek dokunuşla yüksek hızda MP4 veya MP3 olarak indirme.
+- **Donanımsal Bas Güçlendirici, Ekolayzır, Tekrarla, Karışık Çal & Saniye İşaretleme:** Oynatıcıda `Normal / Güçlü Bas / Net Konuşma / Akustik & Konser` ses profilleri (`BassBoost` & `Equalizer`), Tek Parça Tekrarı (`Loop`), Karışık Çalma (`Shuffle`) ve uzun kayıtlarda sesli yer imi (`Saniyeyi İşaretle`).
+- **Şarkı Sözleri (`Lyrics`) & Akıllı Kısa Video Özeti Bilgi Kartı:** Çalan veya aranan şarkının sözlerini tek dokunuşla okuma/kopyalama ve uzun videoları maddeler halinde Türkçe özetleme.
+- **İnternetsiz Çevrimdışı Videoyu Sese Dönüştürücü & Çoklu Seçim:** Kütüphane'de indirilen MP4 videoları hiç internet harcamadan 1 saniyede saf sese (`M4A`) dönüştürme ve **Çoklu Seç** moduyla toplu paylaşma/silme.
+- **Sıfır Tıklamayla Paylaş-İndir & Uygulama Simgesi Kısayolları:** Diğer uygulamalardan `Paylaş -> AccessGrab` seçildiğinde beklemeden otomatik MP3/MP4 indirme ve ana ekran simgesine uzun basma kısayolları.
 - **Uygulama İçi Müzik Tanıma Asistanı ("Çalan Şarkıyı Bul"):** Ortamda duyduğunuz bir müziği tek dokunuşla 6 saniye dinleyerek şarkıyı ve sanatçıyı tanıyan, doğrudan HD oynatıcıda açan ve indirme listesini hazırlayan akıllı müzik asistanı.
 - **Kalıcı Arama Sonuç Listesi & Geri Tuşu Koruması:** Kelimeyle veya sesle arattığınız şarkılardan birini MP3 veya video olarak indirdiğinizde arama listeniz kaybolmaz; detay ekranından Geri tuşuyla tekrar yazmadan aynı listeye dönebilirsiniz.
 - **720p HD Tam Ekran Video Oynatıcı & 5 Sn Otomatik Geçiş:** YouTube tarzı **Tam Ekrana Geç** modu, **Önceki / Sonraki Video** geçişi, video bittiğinde **5 saniyede sıradaki videoya otomatik geçiş**, `10 sn` ileri/geri sarma, oynatma hızı (`1x` – `2x`) ve **`%200` Ses Güçlendirici (`LoudnessEnhancer`)**.
-- **30 Saniye Zil Sesi Kesici & Ses Atama:** Şarkının o an çaldığı saniyeden itibaren 30 saniyelik kesit alıp doğrudan telefon **Zil Sesi**, **Alarm Sesi** veya **Bildirim Sesi** yapabilme ve tek dokunuşla eski zil sesine dönebilme.
+- **Samsung / Xiaomi Çift SIM Garantili 30 Saniye Zil Sesi Kesici & Ses Atama:** İzin ekranından dönüldüğünde otomatik tamamlanan, videolardan saf ses ayıklayarak sessiz zil sesi sorununu çözen **Zil Sesi**, **Alarm Sesi** ve **Bildirim Sesi** atama sistemi.
 - **YouTube Oynatma Listesi (Playlist) Toplu İndirme & Çoklu Kuyruk:** Tüm oynatma listesini veya arama sonuçlarını tek dokunuşla sırayla toplu MP3/MP4 indirme.
 - **Videonun Konuşma Metnini / Altyazısını Okuma:** Videodaki konuşma metnini ve altyazıları erişilebilir bilgi kartında okuma ve panoya kopyalama.
 - **WhatsApp Durumu İçin 30 Saniyelik Video Bölücü:** Uzun videoları kayıpsız olarak 30 saniyelik parçalara bölüp doğrudan WhatsApp Durumu'nda paylaşma.
@@ -102,7 +107,7 @@ Projeyi kendi bilgisayarınızda derlemek için:
 
 Uygulamayı doğrudan cihazınıza kurup denemek için kalıcı indirme bağlantıları:
 
-- 👉 **[AccessGrab v2.5.0 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
+- 👉 **[AccessGrab v3.0.0 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
 - 🌐 **[AccessGrab İndirme Sayfası](https://baverelci.com.tr/accessgrab/indir)**
 - 📦 **[GitHub Releases En Son Sürüm APK](https://github.com/bawer-elci/AccessGrab/releases/latest/download/AccessGrab.apk)**
 

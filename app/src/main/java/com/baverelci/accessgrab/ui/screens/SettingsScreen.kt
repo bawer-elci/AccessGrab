@@ -91,6 +91,7 @@ fun SettingsScreen(
     val isAutoNextVideo by prefs.isAutoNextEnabled.collectAsState()
     val isHdPreview by prefs.isHdPreviewEnabled.collectAsState()
     val defaultFormat by prefs.defaultFormat.collectAsState()
+    val shareQuickFormat by prefs.shareQuickFormat.collectAsState()
 
     val updateInfo by viewModel.updateInfo.collectAsState()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
@@ -933,6 +934,83 @@ fun SettingsScreen(
                                 selected = isSelected,
                                 onClick = null,
                                 colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4B. Paylaş Menüsünden Geldiğinde Sıfır Tıklamayla Otomatik İndirme (#6)
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Paylaş Menüsünden Geldiğinde İndirme",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "YouTube, Instagram veya TikTok'ta 'Paylaş -> AccessGrab' seçtiğinizde nasıl davranacağını belirleyin.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val shareOptions = listOf(
+                    Triple("ask", "İncele ve Bana Sor (Önerilen)", "Medya seçeneklerini ekranda açar, formatı siz seçersiniz"),
+                    Triple("mp3", "Hiç Beklemeden Otomatik MP3 İndir", "Tek dokunuşla anında 192 kbps MP3 ses indirmesini başlatır"),
+                    Triple("mp4", "Hiç Beklemeden Otomatik MP4 Video İndir", "Tek dokunuşla anında 720p HD MP4 video indirmesini başlatır")
+                )
+
+                Column(modifier = Modifier.selectableGroup()) {
+                    shareOptions.forEach { (key, label, desc) ->
+                        val isSelected = shareQuickFormat == key
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp)
+                                .selectable(
+                                    selected = isSelected,
+                                    onClick = { prefs.setShareQuickFormat(key) },
+                                    role = Role.RadioButton
+                                )
+                                .semantics {
+                                    this.contentDescription = "$label radyo düğmesi, ${if (isSelected) "seçili" else "seçili değil"}. $desc"
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = null,
+                                colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.secondary)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {

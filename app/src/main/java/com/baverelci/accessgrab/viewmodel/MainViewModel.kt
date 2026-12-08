@@ -19,6 +19,9 @@ import com.baverelci.accessgrab.network.ExtractResponse
 import com.baverelci.accessgrab.network.FeedbackRequest
 import com.baverelci.accessgrab.network.FormatOption
 import com.baverelci.accessgrab.network.LogReportRequest
+import com.baverelci.accessgrab.network.LyricsRequest
+import com.baverelci.accessgrab.network.LyricsResponse
+import com.baverelci.accessgrab.network.RadioStationItem
 import com.baverelci.accessgrab.network.RecognizeRequest
 import com.baverelci.accessgrab.network.SearchRequest
 import com.baverelci.accessgrab.network.SearchResultItem
@@ -100,9 +103,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val currentVersionName: String = try {
-        application.packageManager.getPackageInfo(application.packageName, 0).versionName ?: "2.5.0"
+        application.packageManager.getPackageInfo(application.packageName, 0).versionName ?: "3.0.0"
     } catch (_: Exception) {
-        "2.5.0"
+        "3.0.0"
     }
 
     var isWaitingForInstallPermission = false
@@ -120,6 +123,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearQueueFeedback() {
         _queueFeedbackMessage.value = null
+    }
+
+    fun postGlobalAnnouncement(msg: String) {
+        if (msg.isNotBlank()) {
+            _queueFeedbackMessage.value = msg
+        }
+    }
+
+    // #13 — Uygulama Simgesine Uzun Basma Kısayolları (App Shortcuts) Tetikleyicisi
+    private val _pendingShortcutAction = MutableStateFlow<String?>(null)
+    val pendingShortcutAction: StateFlow<String?> = _pendingShortcutAction.asStateFlow()
+
+    fun requestShortcutAction(action: String) {
+        _pendingShortcutAction.value = action
+    }
+
+    fun consumeShortcutAction() {
+        _pendingShortcutAction.value = null
     }
 
     val prefs = PreferencesManager(application)
@@ -204,20 +225,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _feedbackStatusMessage = MutableStateFlow<String?>(null)
     val feedbackStatusMessage: StateFlow<String?> = _feedbackStatusMessage.asStateFlow()
 
-    // Videonun Altyazısını / Konuşma Metnini Okuma Bilgi Kartı
+    // Videonun Altyazısını / Konuşma Metnini ve #15 Akıllı Kısa Özetini Okuma Bilgi Kartı
     private val _activeTranscript = MutableStateFlow<TranscriptResponse?>(null)
     val activeTranscript: StateFlow<TranscriptResponse?> = _activeTranscript.asStateFlow()
 
+    private val _activeTranscriptUrl = MutableStateFlow<String?>(null)
+    val activeTranscriptUrl: StateFlow<String?> = _activeTranscriptUrl.asStateFlow()
+
     private val _isFetchingTranscript = MutableStateFlow(false)
     val isFetchingTranscript: StateFlow<Boolean> = _isFetchingTranscript.asStateFlow()
+
+    private val _isFetchingSummary = MutableStateFlow(false)
+    val isFetchingSummary: StateFlow<Boolean> = _isFetchingSummary.asStateFlow()
 
     fun dismissTranscript() {
         _activeTranscript.value = null
     }
 
     fun fetchVideoTranscript(mediaUrl: String) {
-        if (_isFetchingTranscript.value) return
+        if (_isFetchingTranscript.value || mediaUrl.isBlank()) return
         _isFetchingTranscript.value = true
+        _activeTranscriptUrl.value = mediaUrl
         _queueFeedbackMessage.value = "Videonun konuşma metni ve altyazısı hazırlanıyor…"
         viewModelScope.launch {
             try {
@@ -227,6 +255,143 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 _isFetchingTranscript.value = false
                 _queueFeedbackMessage.value = "Altyazı metni alınamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
+            }
+        }
+    }
+
+    fun fetchVideoSummary(mediaUrl: String) {
+        if (_isFetchingSummary.value || mediaUrl.isBlank()) return
+        _isFetchingSummary.value = true
+        _activeTranscriptUrl.value = mediaUrl
+        _queueFeedbackMessage.value = "Videonun akıllı kısa özeti çıkarılıyor…"
+        viewModelScope.launch {
+            try {
+                val res = AccessGrabApi.service.summarizeVideo(ExtractRequest(url = mediaUrl))
+                _isFetchingSummary.value = false
+                _activeTranscript.value = res
+            } catch (e: Exception) {
+                _isFetchingSummary.value = false
+                _queueFeedbackMessage.value = "Video özeti çıkarılamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
+            }
+        }
+    }
+
+    // #7 — Şarkı Sözleri (Lyrics) Bilgi Kartı
+    private val _activeLyrics = MutableStateFlow<LyricsResponse?>(null)
+    val activeLyrics: StateFlow<LyricsResponse?> = _activeLyrics.asStateFlow()
+
+    private val _isFetchingLyrics = MutableStateFlow(false)
+    val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
+
+    fun dismissLyrics() {
+        _activeLyrics.value = null
+    }
+
+    fun fetchSongLyrics(title: String, artist: String = "", url: String = "") {
+        if (_isFetchingLyrics.value || title.isBlank()) return
+        _isFetchingLyrics.value = true
+        _queueFeedbackMessage.value = "\"$title\" şarkı sözleri aranıyor…"
+        viewModelScope.launch {
+            try {
+                val res = AccessGrabApi.service.getSongLyrics(
+                    LyricsRequest(title = title, artist = artist, url = url)
+                )
+                _isFetchingLyrics.value = false
+                _activeLyrics.value = res
+            } catch (e: Exception) {
+                _isFetchingLyrics.value = false
+                _queueFeedbackMessage.value = "Şarkı sözleri alınamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
+            }
+        }
+    }
+
+    // #12 & #20 — AccessGrab Canlı Radyo İstasyonları ve Radyoda Çalan Şarkıyı Tanıma
+    private val _radioStations = MutableStateFlow<List<RadioStationItem>>(emptyList())
+    val radioStations: StateFlow<List<RadioStationItem>> = _radioStations.asStateFlow()
+
+    private val _radioCategory = MutableStateFlow("popular")
+    val radioCategory: StateFlow<String> = _radioCategory.asStateFlow()
+
+    private val _isLoadingRadios = MutableStateFlow(false)
+    val isLoadingRadios: StateFlow<Boolean> = _isLoadingRadios.asStateFlow()
+
+    private val _isRecognizingRadioSong = MutableStateFlow(false)
+    val isRecognizingRadioSong: StateFlow<Boolean> = _isRecognizingRadioSong.asStateFlow()
+
+    fun loadRadioStations(category: String = _radioCategory.value) {
+        _radioCategory.value = category
+        if (category == "favorites") {
+            _radioStations.value = prefs.favoriteRadios.value
+            return
+        }
+        _isLoadingRadios.value = true
+        viewModelScope.launch {
+            try {
+                val res = AccessGrabApi.service.getRadioStations(category = category, query = "", limit = 35)
+                _isLoadingRadios.value = false
+                _radioStations.value = res.stations
+            } catch (e: Exception) {
+                _isLoadingRadios.value = false
+                _queueFeedbackMessage.value = "Radyo istasyonları yüklenemedi: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
+            }
+        }
+    }
+
+    fun searchRadioStations(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) {
+            loadRadioStations(_radioCategory.value)
+            return
+        }
+        _isLoadingRadios.value = true
+        _queueFeedbackMessage.value = "\"$q\" radyo istasyonları aranıyor…"
+        viewModelScope.launch {
+            try {
+                val res = AccessGrabApi.service.getRadioStations(category = "search", query = q, limit = 40)
+                _isLoadingRadios.value = false
+                _radioStations.value = res.stations
+                _queueFeedbackMessage.value = "\"$q\" için ${res.stations.size} radyo istasyonu bulundu."
+            } catch (e: Exception) {
+                _isLoadingRadios.value = false
+                _queueFeedbackMessage.value = "Radyo araması yapılamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
+            }
+        }
+    }
+
+    fun recognizePlayingRadioSong(
+        rawStreamUrl: String,
+        onRecognizedFound: (bestItem: SearchResultItem, allResults: List<SearchResultItem>, fullQuery: String) -> Unit
+    ) {
+        if (_isRecognizingRadioSong.value || rawStreamUrl.isBlank()) return
+        _isRecognizingRadioSong.value = true
+        _queueFeedbackMessage.value = "Radyoda çalan şarkı tanımlanıyor, radyo yayını kesilmeden bekleniyor…"
+        viewModelScope.launch {
+            try {
+                val response = AccessGrabApi.service.recognizeRadioSong(ExtractRequest(url = rawStreamUrl))
+                _isRecognizingRadioSong.value = false
+                if (response.recognized && (response.bestMatch != null || response.results.isNotEmpty())) {
+                    val best = response.bestMatch ?: response.results.first()
+                    val list = if (response.results.isNotEmpty()) response.results else listOf(best)
+                    val queryTitle = response.fullQuery.ifBlank { best.title }
+                    _urlInput.value = queryTitle
+                    val readyState = UiState.SearchResultsReady(
+                        query = queryTitle,
+                        results = list,
+                        canLoadMore = true,
+                        isLoadingMore = false
+                    )
+                    _savedSearchState.value = readyState
+                    _uiState.value = readyState
+                    _searchFocusTrigger.value += 1
+                    AppLogger.log("RADIO_RECOGNIZE_OK", "Radyo şarkısı tanındı: $queryTitle")
+                    onRecognizedFound(best, list, queryTitle)
+                } else {
+                    _queueFeedbackMessage.value = response.message?.takeIf { it.isNotBlank() }
+                        ?: "Radyoda şu an tanımlanabilir bir şarkı bulunamadı (spiker konuşması veya reklam olabilir)."
+                }
+            } catch (e: Exception) {
+                _isRecognizingRadioSong.value = false
+                _queueFeedbackMessage.value = "Radyo şarkısı tanımlanamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
             }
         }
     }
@@ -495,7 +660,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (extractedUrl != null) {
             _urlInput.value = extractedUrl
             _currentTab.value = 0
-            fetchMediaInfo(extractedUrl)
+            fetchMediaInfo(extractedUrl, fromExternalShare = true)
         } else {
             _uiState.value = UiState.Error("Paylaşılan metin içinde geçerli bir bağlantı bulunamadı.")
         }
@@ -527,7 +692,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _clipboardDetectedUrl.value = null
     }
 
-    fun fetchMediaInfo(targetUrl: String? = null) {
+    fun fetchMediaInfo(targetUrl: String? = null, fromExternalShare: Boolean = false) {
         val rawUrl = (targetUrl ?: _urlInput.value).trim()
 
         if (rawUrl.isBlank()) {
@@ -567,10 +732,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AppLogger.log("EXTRACT_OK", "Medya bulundu: [${response.platform}] ${response.title} (${response.durationFormatted})")
                 _uiState.value = UiState.MediaReady(response)
 
-                val defFormat = prefs.defaultFormat.value
-                if (defFormat == "mp4" || defFormat == "mp3") {
+                val shareFmt = if (fromExternalShare) prefs.shareQuickFormat.value else "ask"
+                val autoFormat = when {
+                    shareFmt == "mp3" || shareFmt == "mp4" -> shareFmt
+                    prefs.defaultFormat.value == "mp3" || prefs.defaultFormat.value == "mp4" -> prefs.defaultFormat.value
+                    else -> "ask"
+                }
+                if (autoFormat == "mp4" || autoFormat == "mp3") {
                     val app = getApplication<Application>()
-                    startTrackedDownload(app, response.url, defFormat, response.title)
+                    val qual = if (autoFormat == "mp3") "192" else "720"
+                    startTrackedDownload(app, response.url, autoFormat, response.title, qual)
                 }
             } catch (e: Exception) {
                 android.util.Log.e("AccessGrab", "Extract error: ${e.message}", e)

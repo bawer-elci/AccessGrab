@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:shortcutId="shortcut_find_song"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_btn_speak_now"
+        android:shortcutShortLabel="@string/shortcut_find_song_short"
+        android:shortcutLongLabel="@string/shortcut_find_song_long">
+        <intent
+            android:action="com.baverelci.accessgrab.SHORTCUT_FIND_SONG"
+            android:targetPackage="com.baverelci.accessgrab"
+            android:targetClass="com.baverelci.accessgrab.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_radio"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_lock_silent_mode_off"
+        android:shortcutShortLabel="@string/shortcut_radio_short"
+        android:shortcutLongLabel="@string/shortcut_radio_long">
+        <intent
+            android:action="com.baverelci.accessgrab.SHORTCUT_RADIO"
+            android:targetPackage="com.baverelci.accessgrab"
+            android:targetClass="com.baverelci.accessgrab.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_clipboard"
+        android:enabled="true"
+        android:icon="@android:drawable/stat_sys_download_done"
+        android:shortcutShortLabel="@string/shortcut_clipboard_short"
+        android:shortcutLongLabel="@string/shortcut_clipboard_long">
+        <intent
+            android:action="com.baverelci.accessgrab.SHORTCUT_CLIPBOARD"
+            android:targetPackage="com.baverelci.accessgrab"
+            android:targetClass="com.baverelci.accessgrab.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_library"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_media_play"
+        android:shortcutShortLabel="@string/shortcut_library_short"
+        android:shortcutLongLabel="@string/shortcut_library_long">
+        <intent
+            android:action="com.baverelci.accessgrab.SHORTCUT_LIBRARY"
+            android:targetPackage="com.baverelci.accessgrab"
+            android:targetClass="com.baverelci.accessgrab.MainActivity" />
+    </shortcut>
+
+</shortcuts>

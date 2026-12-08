@@ -10,9 +10,21 @@ data class ReleaseLog(
 object ChangeLogData {
     val releases = listOf(
         ReleaseLog(
+            version = "v3.0.0",
+            date = "8 Aralık 2026",
+            isLatest = true,
+            highlights = listOf(
+                "AccessGrab Canlı Radyo & Yerel İl / Dünya Radyoları: Ana ekrandaki 'AccessGrab Radyo' butonuyla Türkü, Arabesk, Türkçe Pop, Haber, Kur'an & Tasavvuf, Nostalji kategorilerini ve il bazlı yerel/dünya radyolarını ekran kapalıyken bile kesintisiz dinleme, favorilere ekleme ve 'Radyoda Çalan Bu Şarkıyı Bul & İndir' özelliği.",
+                "Donanımsal Bas Güçlendirici, Ekolayzır Ses Profilleri, Tekrarla & Karışık Çal: Oynatıcıda 'Normal / Güçlü Bas / Net Konuşma / Akustik & Konser' ses profilleri, Tek Parça Tekrarı (Loop), Karışık Çalma (Shuffle) ve önemli yerleri kaydetmek için 'Saniyeyi İşaretle' (Sesli Yer İmi).",
+                "Şarkı Sözleri (Lyrics) & Akıllı Kısa Video Özeti Bilgi Kartı: Çalan veya aranan şarkının sözlerini tek dokunuşla okuma/kopyalama ve uzun videoların en önemli noktalarını maddeler halinde Türkçe özetleme.",
+                "İnternetsiz Çevrimdışı Videoyu Sese Dönüştürücü & Çoklu Seçim: Kütüphane'de indirilen MP4 videoları hiç internet harcamadan 1 saniyede saf sese (M4A) dönüştürme ve 'Çoklu Seç' moduyla birden fazla dosyayı tek seferde toplu paylaşma/silme.",
+                "Sıfır Tıklamayla Paylaş-İndir, Ana Ekran Simgesi Kısayolları & Samsung/Xiaomi Çift SIM Zil Sesi Garantisi: İzin ekranından dönüldüğünde zil sesini otomatik tamamlama, videodan saf ses ayıklayarak sessiz zil sesi sorununu çözme ve RAM önbellekli ultra hızlı YouTube video/MP3 açılışı."
+            )
+        ),
+        ReleaseLog(
             version = "v2.5.0",
             date = "3 Aralık 2026",
-            isLatest = true,
+            isLatest = false,
             highlights = listOf(
                 "Uygulama İçi Müzik Tanıma Asistanı ('Çalan Şarkıyı Bul'): Ortamda duyduğunuz müziği tek dokunuşla 6 saniye dinleyerek şarkıyı ve sanatçıyı tanıyan, doğrudan HD oynatıcıda açan ve indirme listesini hazırlayan akıllı müzik asistanı.",
                 "Kalıcı Arama Sonuç Listesi & Geri Tuşu Koruması: Arattığınız şarkılardan birini MP3 veya MP4 olarak indirdiğinizde arama listeniz kaybolmaz; detay ekranından Geri tuşuyla tekrar yazmadan aynı listeye anında dönebilirsiniz.",

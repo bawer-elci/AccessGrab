@@ -34,12 +34,12 @@ fun UserGuideDialog(
     onDismiss: () -> Unit
 ) {
     val guideItems = listOf(
-        "1. Çalan Şarkıyı Bul (Müzik Tanıma Asistanı)" to "Dışarıda, televizyonda veya radyoda bir müzik duyduğunuzda İndir sekmesindeki 'Çalan Şarkıyı Bul (Müzik Asistanı)' butonuna basın. Uygulama ortam müziğini 6 saniye dinleyip şarkıyı tanır, doğrudan HD oynatıcıda açar ve indirme listesini hazırlar.",
-        "2. Kalıcı Arama Listesi & Geri Dönüş Kolaylığı" to "Bir sanatçı veya şarkı arattığınızda gelen sonuçlardan birini MP3 veya video olarak indirdiğinizde arama listeniz kaybolmaz. Detay ekranındayken telefonun Geri tuşuna basarak tekrar yazmadan aynı listeye dönebilirsiniz.",
-        "3. HD Tam Ekran Oynatıcı & 5 Sn Otomatik Geçiş" to "Videolar HD (720p) kalitesinde açılır. Oynatıcıda 'Önceki', 'Sonraki' ve 'Tam Ekrana Geç' butonlarını kullanabilirsiniz. Bir video bittiğinde 5 saniye geri sayımla sıradaki videoya otomatik geçilir.",
-        "4. TalkBack Eylemler Menüsü ile Hızlı Kontrol" to "Arama sonuçlarında, medya bilgisi kartında veya Kütüphane'deki bir dosyanın üzerindeyken parmağınızı yukarı/aşağı kaydırarak (TalkBack Eylemler menüsüyle) doğrudan MP3/MP4 indirebilir, HD izleyebilir, paylaşabilir veya zil sesi yapabilirsiniz.",
-        "5. İki Parmakla Çift Dokunma & Sallayarak Kontrol" to "Oynatıcı açıkken ekranda buton aramaya gerek kalmadan iki parmağınızla ekrana çift dokunarak, kulaklık tuşuna basarak veya telefonu elinizde hafifçe sallayarak medyayı duraklatıp başlatabilirsiniz.",
-        "6. %200 Ses Güçlendirici ve 30 Sn Zil Sesi Kesici" to "Oynatıcı penceresindeki 'Ses (%150 / %200)' butonuyla kısık sesli kayıtları güçlendirebilir, 'Bu Saniyeden 30 Sn Zil Sesi Yap' butonuyla sevdiğiniz bölümü doğrudan telefon zil sesi yapabilirsiniz."
+        "1. AccessGrab Canlı Radyo & Radyodaki Şarkıyı Bulma" to "İndir sekmesindeki 'AccessGrab Radyo' butonuna basarak Türkü, Arabesk, Pop, Haber, Tasavvuf kategorilerini veya şehir adıyla yerel/dünya radyolarını canlı dinleyebilirsiniz. Radyo çalarken 'Radyoda Çalan Bu Şarkıyı Bul & İndir' butonuyla yayını kesmeden şarkıyı tanıyıp MP3 indirebilirsiniz.",
+        "2. Çalan Şarkıyı Bul (Müzik Tanıma Asistanı)" to "Dışarıda veya televizyonda bir müzik duyduğunuzda 'Çalan Şarkıyı Bul (Müzik Asistanı)' butonuna basın. Uygulama ortam müziğini 6 saniye dinleyip şarkıyı tanır, doğrudan HD oynatıcıda açar ve indirme listesini hazırlar.",
+        "3. Bas Güçlendirici, Tekrarla, Karışık Çal & Saniye İşaretle" to "Oynatıcıda 'Ekolayzır' butonuyla Güçlü Bas veya Net Konuşma profiline geçebilir, 'Tekrarla' ile tek şarkıyı döngüye alabilir, 'Karışık' ile rastgele çalabilir ve 'Saniyeyi İşaretle' ile uzun kayıtlarda yer imi bırakabilirsiniz.",
+        "4. Şarkı Sözleri & Akıllı Kısa Video Özeti" to "Oynatıcıda veya arama sonuçlarının seçenekler menüsünde 'Şarkı Sözleri' ile sözleri okuyup kopyalayabilir, 'Videonun Kısa Özetini Çıkar' ile uzun videoları saniyeler içinde maddeler halinde okuyabilirsiniz.",
+        "5. İnternetsiz Sese Dönüştür & Çoklu Seçim (Kütüphane)" to "Kütüphane'de indirdiğiniz bir videonun seçeneklerinden 'İnternetsiz Sese Dönüştür' diyerek internet harcamadan ses dosyasını çıkarabilir, üstteki 'Çoklu Seç' butonuyla birden fazla dosyayı tek seferde WhatsApp/Telegram'da paylaşabilirsiniz.",
+        "6. %200 Ses Güçlendirici ve Çift SIM Uyumlu Zil Sesi" to "Oynatıcıdaki '%150 / %200 Ses' butonuyla kısık sesleri güçlendirebilir, 'Bu Saniyeden 30 Sn Zil Sesi Yap' veya Kütüphane seçenekleriyle Samsung, Xiaomi ve tüm çift SIM cihazlarda garantili zil/alarm/bildirim sesi atayabilirsiniz."
     )
 
     AlertDialog(

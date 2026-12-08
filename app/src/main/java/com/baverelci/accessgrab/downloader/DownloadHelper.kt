@@ -126,6 +126,10 @@ object DownloadHelper {
                                 tempFile.delete()
                                 return@use
                             }
+                            if (code >= 500 && attempt < maxAttempts) {
+                                lastException = Exception("Sunucu geçici olarak meşgul (HTTP $code).")
+                                return@use
+                            }
                             val errMsg = when (code) {
                                 429 -> "Çok fazla indirme isteği gönderildi. Lütfen 1 dakika bekleyip tekrar deneyin."
                                 504 -> "Medya sunucuda hazırlanırken zaman aşımına uğradı. Lütfen tekrar deneyin."

@@ -1,0 +1,5 @@
+• AccessGrab Live Radio: National, local city & world stations, favorites, and live radio song recognition
+• Hardware Bass Boost & Equalizer profiles, Repeat One, Shuffle, and Audio Bookmarks
+• Song Lyrics and Smart Short Video Summary info cards
+• Offline Video-to-Audio Converter and Multi-Select batch share/delete in Library
+• Zero-click Share auto-download, app icon shortcuts, faster video opening, and Dual-SIM ringtone fix
