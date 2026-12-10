@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Mimari-MVVM-success?style=for-the-badge" alt="MVVM" />
   <img src="https://img.shields.io/badge/TalkBack-%25100%20Eri%C5%9Fibillik-00C853?style=for-the-badge" alt="TalkBack" />
   <img src="https://img.shields.io/badge/Lisans-GPLv3-blue?style=for-the-badge" alt="Lisans GPLv3" />
-  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v3.0.0-orange?style=for-the-badge" alt="Version" />
+  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v3.0.1-orange?style=for-the-badge" alt="Version" />
 </p>
 
 ---
@@ -27,7 +27,7 @@ Uygulama; medya indirme süreçlerini, canlı ilerleme durumlarını ve dosya y�
 
 ---
 
-## 🚀 Öne Çıkan Özellikler (v3.0.0)
+## 🚀 Öne Çıkan Özellikler (v3.0.1)
 
 - **AccessGrab Canlı Radyo & Radyodaki Şarkıyı Bulma:** Ana ekrandaki **AccessGrab Radyo** butonuyla Türkü, Arabesk, Türkçe Pop, Haber, Kur'an & Tasavvuf, Nostalji kategorilerini, yerel il ve dünya radyolarını ekran kapalıyken bile kesintisiz dinleme, favorilere ekleme ve **"Radyoda Çalan Bu Şarkıyı Bul & İndir"** ile yayını kesmeden şarkıyı tanıyıp indirme.
 - **Geniş Sosyal Medya Desteği:** YouTube (Video, Shorts, Müzik, Oynatma Listesi), Instagram (Hikayeler / Stories, Öne Çıkanlar / Highlights, Reels, Gönderiler), TikTok (Filigransız HD), X / Twitter (Video, GIF, `t.co`), Facebook, SoundCloud, Pinterest (`pin.it`), Reddit (`v.redd.it`), Threads, Dailymotion, Vimeo ve Twitch kliplerini tek dokunuşla yüksek hızda MP4 veya MP3 olarak indirme.
@@ -107,7 +107,7 @@ Projeyi kendi bilgisayarınızda derlemek için:
 
 Uygulamayı doğrudan cihazınıza kurup denemek için kalıcı indirme bağlantıları:
 
-- 👉 **[AccessGrab v3.0.0 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
+- 👉 **[AccessGrab v3.0.1 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
 - 🌐 **[AccessGrab İndirme Sayfası](https://baverelci.com.tr/accessgrab/indir)**
 - 📦 **[GitHub Releases En Son Sürüm APK](https://github.com/bawer-elci/AccessGrab/releases/latest/download/AccessGrab.apk)**
 

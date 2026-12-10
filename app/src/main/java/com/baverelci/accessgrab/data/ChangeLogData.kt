@@ -10,9 +10,21 @@ data class ReleaseLog(
 object ChangeLogData {
     val releases = listOf(
         ReleaseLog(
+            version = "v3.0.1",
+            date = "10 Aralık 2026",
+            isLatest = true,
+            highlights = listOf(
+                "Yerel Radyo Araması Düzeltildi: Radyo aramasında il veya şehir adı yazınca (Diyarbakır, Van, İzmir, Konya vb.) Türkiye'deki tüm yerel radyolar artık bulunuyor; Türkçe karakter ve büyük/küçük harf farkı sorun olmuyor.",
+                "Çalışmayan Radyolar Temizlendi: Yayını kesilmiş radyo istasyonları listeden kaldırıldı.",
+                "Daha Hızlı Video Açılışı: Bir videoyu seçtiğinizde izleme ve indirme için gereken hazırlık arka planda önceden yapılıyor.",
+                "Kütüphane Hızlandırıldı: Dosya listesi arka planda yenilendiği için kütüphane ekranı daha akıcı açılıyor.",
+                "Arama kutusu ipucu sadeleştirildi: 'Radyo veya Şehir Adı Ara…'."
+            )
+        ),
+        ReleaseLog(
             version = "v3.0.0",
             date = "8 Aralık 2026",
-            isLatest = true,
+            isLatest = false,
             highlights = listOf(
                 "AccessGrab Canlı Radyo & Yerel İl / Dünya Radyoları: Ana ekrandaki 'AccessGrab Radyo' butonuyla Türkü, Arabesk, Türkçe Pop, Haber, Kur'an & Tasavvuf, Nostalji kategorilerini ve il bazlı yerel/dünya radyolarını ekran kapalıyken bile kesintisiz dinleme, favorilere ekleme ve 'Radyoda Çalan Bu Şarkıyı Bul & İndir' özelliği.",
                 "Donanımsal Bas Güçlendirici, Ekolayzır Ses Profilleri, Tekrarla & Karışık Çal: Oynatıcıda 'Normal / Güçlü Bas / Net Konuşma / Akustik & Konser' ses profilleri, Tek Parça Tekrarı (Loop), Karışık Çalma (Shuffle) ve önemli yerleri kaydetmek için 'Saniyeyi İşaretle' (Sesli Yer İmi).",

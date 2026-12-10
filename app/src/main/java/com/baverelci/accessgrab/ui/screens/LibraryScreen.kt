@@ -74,7 +74,11 @@ import com.baverelci.accessgrab.player.InAppPlayerManager
 import com.baverelci.accessgrab.ui.components.AccessibleButton
 import com.baverelci.accessgrab.ui.components.InAppPlayerCard
 import com.baverelci.accessgrab.viewmodel.MainViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 
 @Composable
 fun LibraryScreen(
@@ -89,8 +93,9 @@ fun LibraryScreen(
     val activeNotificationSoundPath by viewModel.prefs.activeNotificationSoundPath.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     val playerState by InAppPlayerManager.state.collectAsState()
+    val scope = rememberCoroutineScope()
 
-    var files by remember { mutableStateOf(MediaFileManager.getDownloadedFiles(context)) }
+    var files by remember { mutableStateOf<List<DownloadedMediaFile>>(emptyList()) }
     var fileToDelete by remember { mutableStateOf<DownloadedMediaFile?>(null) }
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
@@ -109,21 +114,29 @@ fun LibraryScreen(
         }
     }
 
-    fun syncFiles() {
-        val fresh = MediaFileManager.getDownloadedFiles(context)
+    suspend fun syncFilesSuspend() {
+        val fresh = withContext(Dispatchers.IO) {
+            MediaFileManager.getDownloadedFiles(context)
+        }
         files = fresh
         val validPaths = fresh.map { it.file.absolutePath }.toSet()
         selectedPaths = selectedPaths.intersect(validPaths)
     }
 
+    fun syncFiles() {
+        scope.launch {
+            syncFilesSuspend()
+        }
+    }
+
     LaunchedEffect(uiState) {
-        syncFiles()
+        syncFilesSuspend()
     }
 
     LaunchedEffect(Unit) {
         while (true) {
-            syncFiles()
-            delay(1500)
+            syncFilesSuspend()
+            delay(4500)
         }
     }
 

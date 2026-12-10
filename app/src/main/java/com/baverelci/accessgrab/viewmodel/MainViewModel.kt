@@ -405,7 +405,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeBackgroundNotifications()
         checkForUpdates(isManual = false)
         checkAnnouncement()
-        startBackgroundAnnouncementPolling()
     }
 
     private fun observeBackgroundNotifications() {
@@ -898,7 +897,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSearchResultForQuality(item: SearchResultItem) {
-        viewModelScope.launch {
+        // Sunucu önbelleğini önceden ısıt: izleme/indirme anında açılsın.
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 AccessGrabApi.service.extractMedia(ExtractRequest(url = item.url))
             } catch (_: Exception) {}

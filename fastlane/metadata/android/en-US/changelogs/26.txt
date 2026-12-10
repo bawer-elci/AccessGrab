@@ -1,0 +1,4 @@
+• Fixed local city radio search (Diyarbakir, Van, Izmir, Konya...), accent-insensitive
+• Removed dead radio stations
+• Faster video opening (background pre-warm)
+• Faster Library screen

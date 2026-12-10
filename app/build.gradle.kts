@@ -12,8 +12,8 @@ android {
         applicationId = "com.baverelci.accessgrab"
         minSdk = 24
         targetSdk = 35
-        versionCode = 25
-        versionName = "3.0.0"
+        versionCode = 26
+        versionName = "3.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

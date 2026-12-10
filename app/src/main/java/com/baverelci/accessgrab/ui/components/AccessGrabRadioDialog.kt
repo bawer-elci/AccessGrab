@@ -190,7 +190,7 @@ fun AccessGrabRadioDialog(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("İl veya Radyo Ara (Batman, Türkü, Kral…)") },
+                        label = { Text("Radyo veya Şehir Adı Ara…") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(

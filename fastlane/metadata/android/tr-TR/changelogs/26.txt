@@ -1,0 +1,4 @@
+• Yerel il radyo araması düzeltildi (Diyarbakır, Van, İzmir, Konya...), Türkçe karakter uyumlu
+• Çalışmayan radyolar listeden kaldırıldı
+• Daha hızlı video açılışı (arka plan ön hazırlık)
+• Kütüphane ekranı hızlandırıldı
