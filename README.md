@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Mimari-MVVM-success?style=for-the-badge" alt="MVVM" />
   <img src="https://img.shields.io/badge/TalkBack-%25100%20Eri%C5%9Fibillik-00C853?style=for-the-badge" alt="TalkBack" />
   <img src="https://img.shields.io/badge/Lisans-GPLv3-blue?style=for-the-badge" alt="Lisans GPLv3" />
-  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v3.0.1-orange?style=for-the-badge" alt="Version" />
+  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v3.1.0-orange?style=for-the-badge" alt="Version" />
 </p>
 
 ---
@@ -27,10 +27,13 @@ Uygulama; medya indirme süreçlerini, canlı ilerleme durumlarını ve dosya y�
 
 ---
 
-## 🚀 Öne Çıkan Özellikler (v3.0.1)
+## 🚀 Öne Çıkan Özellikler (v3.1.0)
 
+- **Simultane Türkçe Sesli Dublaj Modu:** Yabancı dildeki YouTube videolarını izlerken orijinal sesi belgesel gibi %20 seviyesine kısıp videodaki konuşmaları zamanlamalı olarak Türkçe seslendirme.
+- **Bilgisayar (NVDA / JAWS) Kablosuz Köprüsü:** Kütüphane sekmesinden tek dokunuşla yerel Wi-Fi sunucusu başlatarak telefon kütüphanesini bilgisayardan %100 ekran okuyucu uyumlu web arayüzüyle kablosuz dinleme, bilgisayara indirme ve bilgisayardan telefona MP3/MP4 aktarma.
+- **Media3 ExoPlayer & Cihaz İçi Hızlı YouTube Motoru:** YouTube videolarını telefonun kendi bağlantısıyla 1 saniyede 720p HD açma, donanımsal `MediaMuxer` ile hızlı MP4 indirme ve HLS destekli 0.5 saniyede açılan canlı radyolar.
 - **AccessGrab Canlı Radyo & Radyodaki Şarkıyı Bulma:** Ana ekrandaki **AccessGrab Radyo** butonuyla Türkü, Arabesk, Türkçe Pop, Haber, Kur'an & Tasavvuf, Nostalji kategorilerini, yerel il ve dünya radyolarını ekran kapalıyken bile kesintisiz dinleme, favorilere ekleme ve **"Radyoda Çalan Bu Şarkıyı Bul & İndir"** ile yayını kesmeden şarkıyı tanıyıp indirme.
-- **Geniş Sosyal Medya Desteği:** YouTube (Video, Shorts, Müzik, Oynatma Listesi), Instagram (Hikayeler / Stories, Öne Çıkanlar / Highlights, Reels, Gönderiler), TikTok (Filigransız HD), X / Twitter (Video, GIF, `t.co`), Facebook, SoundCloud, Pinterest (`pin.it`), Reddit (`v.redd.it`), Threads, Dailymotion, Vimeo ve Twitch kliplerini tek dokunuşla yüksek hızda MP4 veya MP3 olarak indirme.
+- **13 Platform Sosyal Medya Desteği:** YouTube (Video, Shorts, Müzik, Oynatma Listesi), Instagram (Hikayeler / Stories, Öne Çıkanlar / Highlights, Reels, Gönderiler), TikTok (Filigransız HD), X / Twitter (Video, GIF, `t.co`), Facebook, SoundCloud, Pinterest (`pin.it`), Reddit (`v.redd.it`), Threads, Dailymotion, Vimeo, Twitch ve Kick (`kick.com`) kliplerini tek dokunuşla yüksek hızda MP4 veya MP3 olarak indirme.
 - **Donanımsal Bas Güçlendirici, Ekolayzır, Tekrarla, Karışık Çal & Saniye İşaretleme:** Oynatıcıda `Normal / Güçlü Bas / Net Konuşma / Akustik & Konser` ses profilleri (`BassBoost` & `Equalizer`), Tek Parça Tekrarı (`Loop`), Karışık Çalma (`Shuffle`) ve uzun kayıtlarda sesli yer imi (`Saniyeyi İşaretle`).
 - **Şarkı Sözleri (`Lyrics`) & Akıllı Kısa Video Özeti Bilgi Kartı:** Çalan veya aranan şarkının sözlerini tek dokunuşla okuma/kopyalama ve uzun videoları maddeler halinde Türkçe özetleme.
 - **İnternetsiz Çevrimdışı Videoyu Sese Dönüştürücü & Çoklu Seçim:** Kütüphane'de indirilen MP4 videoları hiç internet harcamadan 1 saniyede saf sese (`M4A`) dönüştürme ve **Çoklu Seç** moduyla toplu paylaşma/silme.
@@ -107,7 +110,7 @@ Projeyi kendi bilgisayarınızda derlemek için:
 
 Uygulamayı doğrudan cihazınıza kurup denemek için kalıcı indirme bağlantıları:
 
-- 👉 **[AccessGrab v3.0.1 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
+- 👉 **[AccessGrab v3.1.0 Doğrudan APK İndir (Ana Sunucu)](https://baverelci.com.tr/AccessGrab.apk)**
 - 🌐 **[AccessGrab İndirme Sayfası](https://baverelci.com.tr/accessgrab/indir)**
 - 📦 **[GitHub Releases En Son Sürüm APK](https://github.com/bawer-elci/AccessGrab/releases/latest/download/AccessGrab.apk)**
 

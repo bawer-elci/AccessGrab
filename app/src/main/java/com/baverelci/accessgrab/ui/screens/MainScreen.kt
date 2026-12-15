@@ -840,6 +840,15 @@ fun DownloaderContent(
             }
         }
 
+        // Oynatıcı veya Canlı Radyo hata / durum anonsu (TalkBack sesli geri bildirimi)
+        LaunchedEffect(playerState.errorAnnouncement) {
+            val msg = playerState.errorAnnouncement
+            if (!msg.isNullOrBlank()) {
+                AccessibilityHelper.announce(view, msg)
+                InAppPlayerManager.clearErrorAnnouncement()
+            }
+        }
+
         // HD Görüntülü Video & Canlı Radyo Oynatıcı Penceresi
         if (playerState.isActive && (playerState.isRemotePreview || playerState.isLiveRadio)) {
             InAppPlayerCard(

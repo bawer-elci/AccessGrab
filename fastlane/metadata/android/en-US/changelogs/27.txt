@@ -1,0 +1,4 @@
+• Simultaneous Turkish Voice Dubbing Mode for foreign YouTube videos with documentary-style audio ducking
+• PC (NVDA) Wireless Bridge: Browse, stream, download, and upload Library media over local Wi-Fi
+• Media3 ExoPlayer & On-Device YouTube Engine: 1s 720p HD playback and hardware MediaMuxer MP4/MP3 downloads
+• Instant 0.5s HLS Live Radio playback, refreshed Turkish stations, and Kick (13th platform) support

@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -704,6 +705,19 @@ fun InAppPlayerCard(
                                             }
                                         )
                                     }
+                                    if (playerState.isRemotePreview && !playerState.remoteMediaUrl.isNullOrBlank()) {
+                                        actions.add(
+                                            CustomAccessibilityAction(
+                                                if (playerState.isDubbingEnabled) "Simultane Türkçe Dublajı Kapat" else "Simultane Türkçe Sesli Dublaj Aç"
+                                            ) {
+                                                val enabled = InAppPlayerManager.toggleTurkishDubbing(context)
+                                                if (!enabled) {
+                                                    AccessibilityHelper.announce(view, "Türkçe sesli dublaj kapatıldı, orijinal ses açıldı.")
+                                                }
+                                                true
+                                            }
+                                        )
+                                    }
                                 }
                                 actions.add(
                                     CustomAccessibilityAction("Pencereyi Kapat") {
@@ -986,9 +1000,55 @@ fun InAppPlayerCard(
                             }
                         }
 
-                        // Canlı Video Penceresinden Doğrudan İndir Butonları
+                        // Canlı Video Penceresinden Doğrudan İndir Butonları + Simultane Türkçe Sesli Dublaj
                         val remoteUrl = playerState.remoteMediaUrl
                         if (playerState.isRemotePreview && !remoteUrl.isNullOrBlank()) {
+                            if (!file.isAudio) {
+                                val dubText = when {
+                                    playerState.isDubbingLoading -> "Türkçe Dublaj Hazırlanıyor…"
+                                    playerState.isDubbingEnabled -> "✓ Simultane Türkçe Dublaj Açık (Kapat)"
+                                    else -> "Simultane Türkçe Sesli Dublaj (Çevir & Oku)"
+                                }
+                                AccessibleButton(
+                                    text = dubText,
+                                    contentDesc = if (playerState.isDubbingEnabled) {
+                                        "Simultane Türkçe sesli dublaj şu an açık. Kapatıp videonun orijinal sesine dönmek için çift dokunun."
+                                    } else {
+                                        "Yabancı dildeki bu videonun orijinal sesini kısıp konuşmaları belgesel gibi zamanlamalı Türkçe seslendirmek için çift dokunun."
+                                    },
+                                    icon = Icons.Default.Translate,
+                                    containerColor = if (playerState.isDubbingEnabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f),
+                                    contentColor = if (playerState.isDubbingEnabled) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.tertiary,
+                                    enabled = !playerState.isDubbingLoading,
+                                    onClick = {
+                                        val enabled = InAppPlayerManager.toggleTurkishDubbing(context)
+                                        if (!enabled) {
+                                            AccessibilityHelper.announce(view, "Türkçe sesli dublaj kapatıldı, orijinal ses açıldı.")
+                                        } else {
+                                            AccessibilityHelper.announce(view, "Türkçe sesli dublaj hazırlanıyor…")
+                                        }
+                                    }
+                                )
+
+                                if (playerState.isDubbingEnabled && playerState.currentDubbingSubtitle.isNotBlank()) {
+                                    Card(
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clearAndSetSemantics { }
+                                    ) {
+                                        Text(
+                                            text = "🇹🇷 ${playerState.currentDubbingSubtitle}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)

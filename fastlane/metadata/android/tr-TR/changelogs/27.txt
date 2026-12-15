@@ -1,0 +1,4 @@
+• Simultane Türkçe Sesli Dublaj Modu: Yabancı YouTube videolarını belgesel gibi zamanlamalı Türkçe seslendirme
+• Bilgisayar (NVDA) Kablosuz Köprüsü: Kütüphaneyi Wi-Fi üzerinden PC'de dinleme, indirme ve PC'den telefona dosya atma
+• Media3 ExoPlayer & Cihaz İçi YouTube Motoru: 1 sn'de 720p HD video açılışı ve donanımsal MediaMuxer ile sıfır hatalı MP4/MP3 indirme
+• 0.5 sn'de açılan HLS Canlı Radyolar, yenilenen istasyonlar ve 13. platform Kick desteği

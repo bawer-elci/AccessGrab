@@ -161,3 +161,17 @@ data class RadioStationsResponse(
     @SerializedName("query") val query: String = "",
     @SerializedName("stations") val stations: List<RadioStationItem> = emptyList()
 )
+
+data class DubbingCue(
+    @SerializedName("start_ms") val startMs: Int = 0,
+    @SerializedName("end_ms") val endMs: Int = 0,
+    @SerializedName("text") val text: String = ""
+)
+
+data class DubbingResponse(
+    @SerializedName("success") val success: Boolean = false,
+    @SerializedName("title") val title: String = "",
+    @SerializedName("source_language") val sourceLanguage: String = "",
+    @SerializedName("cue_count") val cueCount: Int = 0,
+    @SerializedName("cues") val cues: List<DubbingCue> = emptyList()
+)

@@ -39,3 +39,15 @@
 -keep public class androidx.core.content.FileProvider
 -keep class com.baverelci.accessgrab.notification.** { *; }
 -keepclassmembers class com.baverelci.accessgrab.notification.** { *; }
+
+# Media3 ExoPlayer & NewPipeExtractor (Rhino JS imza çözücü dahil) R8 koruma kuralları
+-dontwarn org.mozilla.**
+-dontwarn org.schabi.newpipe.**
+-dontwarn org.jsoup.**
+-dontwarn com.grack.nanojson.**
+-dontwarn java.awt.**
+-dontwarn javax.tools.**
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.mozilla.** { *; }
+-keep class com.grack.nanojson.** { *; }
+-keep class androidx.media3.** { *; }

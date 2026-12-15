@@ -1,5 +1,9 @@
 package com.baverelci.accessgrab.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +28,8 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
@@ -38,6 +44,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -67,6 +75,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.baverelci.accessgrab.accessibility.AccessibilityHelper
+import com.baverelci.accessgrab.bridge.PcWirelessBridgeServer
 import com.baverelci.accessgrab.data.DownloadedMediaFile
 import com.baverelci.accessgrab.data.MediaFileManager
 import com.baverelci.accessgrab.data.RingtoneHelper
@@ -93,6 +102,7 @@ fun LibraryScreen(
     val activeNotificationSoundPath by viewModel.prefs.activeNotificationSoundPath.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     val playerState by InAppPlayerManager.state.collectAsState()
+    val bridgeState by PcWirelessBridgeServer.state.collectAsState()
     val scope = rememberCoroutineScope()
 
     var files by remember { mutableStateOf<List<DownloadedMediaFile>>(emptyList()) }
@@ -126,6 +136,15 @@ fun LibraryScreen(
     fun syncFiles() {
         scope.launch {
             syncFilesSuspend()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        PcWirelessBridgeServer.onLibraryChanged = {
+            syncFiles()
+        }
+        onDispose {
+            PcWirelessBridgeServer.onLibraryChanged = null
         }
     }
 
@@ -744,6 +763,122 @@ fun LibraryScreen(
                             }
                         )
                     }
+                }
+            }
+        }
+
+        // Bilgisayar (NVDA) Kablosuz Köprüsü Kartı / Başlatma Düğmesi
+        if (!bridgeState.isRunning) {
+            AccessibleButton(
+                text = "Bilgisayar (NVDA) Kablosuz Köprüsü",
+                contentDesc = "Telefon kütüphanenizi aynı Wi-Fi ağındaki bilgisayardan NVDA uyumlu arayüzle kablosuz dinlemek, bilgisayara çekmek veya bilgisayardan telefona dosya atmak için kablosuz köprüyü başlat",
+                icon = Icons.Default.Computer,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = {
+                    val res = PcWirelessBridgeServer.start(context)
+                    if (res.isSuccess) {
+                        if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                        val url = res.getOrNull().orEmpty()
+                        feedbackMessage = "Bilgisayar kablosuz köprüsü açıldı. Bilgisayarınızda tarayıcıya $url yazarak bağlanabilirsiniz."
+                    } else {
+                        if (isHaptic) AccessibilityHelper.vibrateError(context)
+                        feedbackMessage = res.exceptionOrNull()?.message ?: "Kablosuz köprü başlatılamadı."
+                    }
+                }
+            )
+        } else {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = "PC (NVDA) Kablosuz Köprü Açık",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                    }
+                    Text(
+                        text = "Bilgisayar tarayıcısına girilecek adres: ${bridgeState.serverUrl}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    if (bridgeState.statusNote.isNotBlank()) {
+                        Text(
+                            text = bridgeState.statusNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AccessibleButton(
+                            text = "Adresi Kopyala",
+                            contentDesc = "Bilgisayar bağlantı adresi ${bridgeState.serverUrl} metnini panoya kopyala",
+                            icon = Icons.Default.ContentCopy,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("AccessGrab PC Köprü Adresi", bridgeState.serverUrl))
+                                if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                                feedbackMessage = "Bağlantı adresi panoya kopyalandı: ${bridgeState.serverUrl}"
+                            }
+                        )
+                        AccessibleButton(
+                            text = "Paylaş",
+                            contentDesc = "Bilgisayar bağlantı adresini WhatsApp veya başka bir uygulamayla bilgisayara gönder",
+                            icon = Icons.Default.Share,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(0.85f),
+                            onClick = {
+                                try {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "AccessGrab Bilgisayar (NVDA) Kablosuz Köprü Adresi:\n${bridgeState.serverUrl}"
+                                        )
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Köprü Adresini Gönder"))
+                                } catch (_: Exception) {}
+                            }
+                        )
+                    }
+                    AccessibleButton(
+                        text = "Kablosuz Köprüyü Kapat",
+                        contentDesc = "Bilgisayar kablosuz köprü sunucusunu durdur ve kapat",
+                        icon = Icons.Default.Close,
+                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
+                        contentColor = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            PcWirelessBridgeServer.stop()
+                            if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
+                            feedbackMessage = "Bilgisayar kablosuz köprüsü kapatıldı."
+                        }
+                    )
                 }
             }
         }

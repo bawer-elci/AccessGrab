@@ -92,6 +92,12 @@ interface AccessGrabService {
         @Body request: ExtractRequest,
         @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
     ): RecognizeResponse
+
+    @POST("api/dubbing")
+    suspend fun getTurkishDubbing(
+        @Body request: ExtractRequest,
+        @Header("X-AccessGrab-Key") apiKey: String = AccessGrabApi.API_KEY
+    ): DubbingResponse
 }
 
 object AccessGrabApi {
@@ -140,5 +146,35 @@ object AccessGrabApi {
     fun buildRadioStreamUrl(rawRadioUrl: String): String {
         val encoded = java.net.URLEncoder.encode(rawRadioUrl, "UTF-8")
         return "${BASE_URL}api/radio/stream?url=$encoded&key=$API_KEY"
+    }
+
+    /**
+     * Retrofit HTTP hatalarında ham "HTTP 400 / HTTP 500" yerine sunucudan gelen anlaşılır Türkçe açıklamayı döndürür.
+     */
+    fun extractReadableErrorMessage(e: Throwable, fallback: String): String {
+        if (e is retrofit2.HttpException) {
+            try {
+                val rawBody = e.response()?.errorBody()?.string().orEmpty()
+                if (rawBody.isNotBlank()) {
+                    val parsed = com.google.gson.Gson().fromJson(rawBody, ErrorResponse::class.java)
+                    val detail = parsed?.detail?.trim()
+                    if (!detail.isNullOrBlank()) return detail
+                }
+            } catch (_: Exception) {}
+            return when (e.code()) {
+                400 -> "Girilen bağlantı çözümlenemedi veya bu içerik kısıtlı."
+                429 -> "Çok fazla istek gönderildi. Lütfen kısa bir süre bekleyip tekrar deneyin."
+                502, 503, 504 -> "Sunucu şu an yoğun veya kaynak yanıt vermiyor. Lütfen tekrar deneyin."
+                else -> "$fallback (Kod: ${e.code()})"
+            }
+        }
+        if (e is java.net.SocketTimeoutException) {
+            return "Bağlantı zaman aşımına uğradı. İnternetinizi kontrol edip tekrar deneyin."
+        }
+        if (e is java.net.UnknownHostException) {
+            return "İnternet bağlantısı kurulamadı. Lütfen ağ bağlantınızı kontrol edin."
+        }
+        val msg = e.localizedMessage?.trim().orEmpty()
+        return if (msg.isNotBlank() && !msg.startsWith("HTTP ", ignoreCase = true)) msg else fallback
     }
 }

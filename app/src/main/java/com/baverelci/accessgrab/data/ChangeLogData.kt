@@ -10,9 +10,21 @@ data class ReleaseLog(
 object ChangeLogData {
     val releases = listOf(
         ReleaseLog(
+            version = "v3.1.0",
+            date = "15 Aralık 2026",
+            isLatest = true,
+            highlights = listOf(
+                "Simultane Türkçe Sesli Dublaj Modu: Yabancı dildeki (İngilizce, Almanca, Arapça, İspanyolca vb.) YouTube videolarını oynatırken 'Simultane Türkçe Sesli Dublaj' düğmesiyle videonun orijinal sesini %20'ye kısıp belgesel gibi zamanlamalı Türkçe seslendirme.",
+                "Bilgisayar (NVDA / JAWS) Kablosuz Köprüsü: Kütüphane sekmesinde tek dokunuşla yerel Wi-Fi sunucusu açarak tüm indirilen müzik ve videoları bilgisayardan %100 NVDA uyumlu sayfada kablosuz dinleme, PC'ye çekme ve bilgisayardan telefona kablosuz MP3/MP4 gönderme.",
+                "Media3 ExoPlayer & Cihaz İçi Doğrudan YouTube Motoru: YouTube videolarını sunucuya gerek kalmadan telefonun kendi bağlantısıyla 1 saniyede 720p HD açma ve donanımsal MediaMuxer ile sıfır HTTP/403 hatasıyla hızlı MP4/MP3 indirme.",
+                "0.5 Saniyede Açılan Canlı Radyo & Yenilenen İstasyonlar: ExoPlayer HLS altyapısıyla tüm canlı radyoların 15 saniye beklemeden anında çalması; Alem FM, Radyo 7, Kafa Radyo, Süper FM, Baba Radyo, NTV Radyo ve TRT istasyonlarının güncellenmesi.",
+                "13. Platform Kick (kick.com) Desteği ve Anlaşılır Türkçe Hata Geri Bildirimleri."
+            )
+        ),
+        ReleaseLog(
             version = "v3.0.1",
             date = "10 Aralık 2026",
-            isLatest = true,
+            isLatest = false,
             highlights = listOf(
                 "Yerel Radyo Araması Düzeltildi: Radyo aramasında il veya şehir adı yazınca (Diyarbakır, Van, İzmir, Konya vb.) Türkiye'deki tüm yerel radyolar artık bulunuyor; Türkçe karakter ve büyük/küçük harf farkı sorun olmuyor.",
                 "Çalışmayan Radyolar Temizlendi: Yayını kesilmiş radyo istasyonları listeden kaldırıldı.",

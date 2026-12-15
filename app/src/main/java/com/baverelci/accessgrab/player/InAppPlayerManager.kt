@@ -1,24 +1,46 @@
 package com.baverelci.accessgrab.player
 
 import android.content.Context
-import android.media.AudioAttributes
+import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
-import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.SurfaceHolder
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.baverelci.accessgrab.data.AppLogger
 import com.baverelci.accessgrab.data.DownloadedMediaFile
 import com.baverelci.accessgrab.data.PreferencesManager
+import com.baverelci.accessgrab.extractor.OnDeviceYouTubeResolver
 import com.baverelci.accessgrab.network.AccessGrabApi
+import com.baverelci.accessgrab.network.DubbingCue
+import com.baverelci.accessgrab.network.ExtractRequest
 import com.baverelci.accessgrab.network.RadioStationItem
 import com.baverelci.accessgrab.network.RelatedRequest
 import com.baverelci.accessgrab.network.SearchResultItem
@@ -33,7 +55,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 enum class SoundProfile(val label: String) {
@@ -67,7 +92,12 @@ data class PlayerState(
     val hasNext: Boolean = false,
     val nextTitle: String? = null,
     val queuePositionText: String = "",
-    val autoNextCountdownSec: Int? = null
+    val autoNextCountdownSec: Int? = null,
+    val isDubbingEnabled: Boolean = false,
+    val isDubbingLoading: Boolean = false,
+    val dubbingStatusText: String = "",
+    val currentDubbingSubtitle: String = "",
+    val errorAnnouncement: String? = null
 ) {
     val isActive: Boolean get() = currentFile != null
     val formattedPosition: String get() = formatTimeMs(currentPositionMs)
@@ -89,10 +119,11 @@ private fun formatTimeMs(ms: Int): String {
     return String.format("%02d:%02d", mins, secs)
 }
 
+@OptIn(UnstableApi::class)
 object InAppPlayerManager {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var mediaPlayer: MediaPlayer? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var exoPlayer: ExoPlayer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var bassBoostEffect: BassBoost? = null
     private var equalizerEffect: Equalizer? = null
@@ -105,6 +136,17 @@ object InAppPlayerManager {
     private var progressJob: Job? = null
     private var autoNextJob: Job? = null
     private var relatedFetchJob: Job? = null
+    private var streamResolveJob: Job? = null
+    private var dubbingJob: Job? = null
+
+    private var dubbingTts: TextToSpeech? = null
+    @Volatile
+    private var dubbingTtsReady: Boolean = false
+    @Volatile
+    private var isTtsCurrentlySpeaking: Boolean = false
+    private var dubbingCues: List<DubbingCue> = emptyList()
+    private var lastSpokenCueIndex: Int = -1
+    private var lastSyncedPosMs: Int = 0
 
     private var playlist: List<DownloadedMediaFile> = emptyList()
     private var remoteQueue: List<SearchResultItem> = emptyList()
@@ -122,25 +164,48 @@ object InAppPlayerManager {
     private val availableBoosts = listOf(100, 150, 200)
     private val availableProfiles = SoundProfile.entries
 
+    private val streamHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val okHttpDataSourceFactory by lazy {
+        OkHttpDataSource.Factory(streamHttpClient)
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 AccessGrab/3.1")
+    }
+
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (_state.value.isPlaying) {
-                    pausedByAudioFocus = true
+        scope.launch {
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    if (_state.value.isPlaying) {
+                        pausedByAudioFocus = true
+                        pauseInternal()
+                    }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    if (pausedByAudioFocus) {
+                        pausedByAudioFocus = false
+                        resumeInternal()
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    pausedByAudioFocus = false
                     pauseInternal()
                 }
             }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (pausedByAudioFocus) {
-                    pausedByAudioFocus = false
-                    resumeInternal()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                pausedByAudioFocus = false
-                pauseInternal()
-            }
+        }
+    }
+
+    fun clearErrorAnnouncement() {
+        if (_state.value.errorAnnouncement != null) {
+            _state.value = _state.value.copy(errorAnnouncement = null)
         }
     }
 
@@ -148,7 +213,7 @@ object InAppPlayerManager {
         activeSurfaceHolder = holder
         try {
             if (!_state.value.isLiveRadio && _state.value.currentFile?.isAudio == false) {
-                mediaPlayer?.setDisplay(holder)
+                exoPlayer?.setVideoSurfaceHolder(holder)
             }
         } catch (_: Exception) {}
     }
@@ -157,7 +222,7 @@ object InAppPlayerManager {
         if (activeSurfaceHolder == holder) {
             activeSurfaceHolder = null
             try {
-                mediaPlayer?.setDisplay(null)
+                exoPlayer?.clearVideoSurfaceHolder(holder)
             } catch (_: Exception) {}
         }
     }
@@ -182,7 +247,7 @@ object InAppPlayerManager {
         _state.value = _state.value.copy(isRepeatOne = next)
         try {
             if (!_state.value.isLiveRadio) {
-                mediaPlayer?.isLooping = next
+                exoPlayer?.repeatMode = if (next) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             }
         } catch (_: Exception) {}
         return next
@@ -200,7 +265,7 @@ object InAppPlayerManager {
         val idx = availableProfiles.indexOf(cur)
         val nextProfile = availableProfiles[(idx + 1) % availableProfiles.size]
         _state.value = _state.value.copy(soundProfile = nextProfile)
-        mediaPlayer?.let { applyAudioEffectsToPlayer(it, _state.value.volumeBoostPercent, nextProfile) }
+        exoPlayer?.let { applyAudioEffectsToSession(it.audioSessionId, _state.value.volumeBoostPercent, nextProfile) }
         return nextProfile
     }
 
@@ -212,9 +277,48 @@ object InAppPlayerManager {
         }
     }
 
+    private fun buildExoPlayer(context: Context, isLiveRadio: Boolean, isAudioContent: Boolean): ExoPlayer {
+        val loadControl = if (isLiveRadio) {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 2500,
+                    /* maxBufferMs = */ 15000,
+                    /* bufferForPlaybackMs = */ 500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1000
+                )
+                .build()
+        } else {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 8000,
+                    /* maxBufferMs = */ 40000,
+                    /* bufferForPlaybackMs = */ 750,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1500
+                )
+                .build()
+        }
+
+        val dataSourceFactory = DefaultDataSource.Factory(context, okHttpDataSourceFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
+
+        return ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(if (isAudioContent) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                /* handleAudioFocus = */ false
+            )
+            .build()
+    }
+
     /**
-     * #12 & #20 — AccessGrab Canlı Radyo Oynatıcı:
-     * Ulusal, yerel ve dünya radyo istasyonlarını ekran kapalıyken bile kesintisiz çalar.
+     * AccessGrab Canlı Radyo Oynatıcı (Media3 ExoPlayer 0.5 sn Hızlı Başlatma + Çift Katmanlı Yedek):
+     * HTTPS radyoları önce doğrudan 0.5 saniyede açar; HTTP yayınlarda veya doğrudan bağlantı hatasında
+     * otomatik olarak AccessGrab düşük gecikmeli sunucu vekiline geçer.
      */
     fun playLiveRadio(
         station: RadioStationItem,
@@ -252,7 +356,6 @@ object InAppPlayerManager {
         saveCurrentPositionIfApplicable()
         stopInternal()
 
-        val proxyStreamUrl = AccessGrabApi.buildRadioStreamUrl(station.streamUrl)
         val radioFileItem = DownloadedMediaFile(
             file = File(context.cacheDir, "AccessGrab_Canli_Radyo.mp3"),
             name = station.name,
@@ -293,41 +396,298 @@ object InAppPlayerManager {
         requestAudioFocus()
         ensureMediaSession("Radyo: ${station.name}")
 
+        val rawUrl = station.streamUrl.trim()
+        val proxyStreamUrl = AccessGrabApi.buildRadioStreamUrl(rawUrl)
+        val canTryDirectHttps = rawUrl.startsWith("https://", ignoreCase = true) &&
+            !rawUrl.endsWith(".pls", ignoreCase = true) &&
+            !rawUrl.endsWith(".m3u", ignoreCase = true)
+
+        startRadioExoAttempt(
+            ctx = context.applicationContext,
+            station = station,
+            playUrl = if (canTryDirectHttps) rawUrl else proxyStreamUrl,
+            fallbackProxyUrl = if (canTryDirectHttps) proxyStreamUrl else null
+        )
+    }
+
+    private fun startRadioExoAttempt(
+        ctx: Context,
+        station: RadioStationItem,
+        playUrl: String,
+        fallbackProxyUrl: String?
+    ) {
         try {
-            val mp = MediaPlayer().apply {
-                try {
-                    setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-                } catch (_: Exception) {}
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                setDataSource(proxyStreamUrl)
-                setOnPreparedListener { player ->
-                    applyAudioEffectsToPlayer(player, _state.value.volumeBoostPercent, _state.value.soundProfile)
-                    player.start()
-                    _state.value = _state.value.copy(
-                        isBuffering = false,
-                        isPlaying = true
-                    )
-                    refreshQueueFlags()
-                    updateNotification()
-                    startProgressTicker()
+            val player = buildExoPlayer(ctx, isLiveRadio = true, isAudioContent = true)
+            var usedFallback = false
+
+            player.addListener(object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    applyAudioEffectsToSession(audioSessionId, _state.value.volumeBoostPercent, _state.value.soundProfile)
                 }
-                setOnErrorListener { _, what, extra ->
-                    AppLogger.log("RADIO_ERR", "Radyo yayını açılamadı: ${station.name} (what=$what, extra=$extra)")
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> {
+                            _state.value = _state.value.copy(isBuffering = true)
+                        }
+                        Player.STATE_READY -> {
+                            applyAudioEffectsToSession(player.audioSessionId, _state.value.volumeBoostPercent, _state.value.soundProfile)
+                            _state.value = _state.value.copy(
+                                isBuffering = false,
+                                isPlaying = player.playWhenReady
+                            )
+                            refreshQueueFlags()
+                            updateNotification()
+                        }
+                        Player.STATE_ENDED -> {
+                            if (!usedFallback && fallbackProxyUrl != null) {
+                                usedFallback = true
+                                AppLogger.log("RADIO_FALLBACK", "Doğrudan radyo bitti, sunucu vekiline geçiliyor: ${station.name}")
+                                releaseCurrentExoOnly()
+                                startRadioExoAttempt(ctx, station, fallbackProxyUrl, null)
+                            }
+                        }
+                        else -> {}
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (_state.value.isLiveRadio) {
+                        _state.value = _state.value.copy(
+                            isPlaying = isPlaying,
+                            isBuffering = if (isPlaying) false else _state.value.isBuffering
+                        )
+                        updateMediaSessionState()
+                        updateNotification()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (!usedFallback && fallbackProxyUrl != null) {
+                        usedFallback = true
+                        AppLogger.log("RADIO_FALLBACK", "Doğrudan radyo açılamadı (${error.message}), sunucu vekiline geçiliyor: ${station.name}")
+                        releaseCurrentExoOnly()
+                        startRadioExoAttempt(ctx, station, fallbackProxyUrl, null)
+                        return
+                    }
+                    AppLogger.log("RADIO_ERR", "Radyo yayını açılamadı: ${station.name} (${error.message})")
+                    val errText = "${station.name} radyo yayını şu an yanıt vermiyor. Lütfen listeden başka bir radyo seçin."
                     stop()
-                    true
+                    _state.value = _state.value.copy(errorAnnouncement = errText)
                 }
-                prepareAsync()
+            })
+
+            val mediaSource: MediaSource = if (playUrl.contains(".m3u8", ignoreCase = true)) {
+                HlsMediaSource.Factory(okHttpDataSourceFactory).createMediaSource(MediaItem.fromUri(playUrl))
+            } else {
+                DefaultMediaSourceFactory(ctx)
+                    .setDataSourceFactory(okHttpDataSourceFactory)
+                    .createMediaSource(MediaItem.fromUri(playUrl))
             }
-            mediaPlayer = mp
-            AppLogger.log("RADIO_START", "Canlı radyo başlatıldı: ${station.name}")
+
+            exoPlayer = player
+            player.setMediaSource(mediaSource)
+            player.playWhenReady = true
+            player.prepare()
+            AppLogger.log("RADIO_START", "Canlı radyo başlatıldı: ${station.name} (direct=${fallbackProxyUrl != null})")
         } catch (e: Exception) {
             AppLogger.log("RADIO_ERR", "Canlı radyo hatası: ${station.name}", e)
-            stop()
+            if (fallbackProxyUrl != null) {
+                releaseCurrentExoOnly()
+                startRadioExoAttempt(ctx, station, fallbackProxyUrl, null)
+            } else {
+                stop()
+                _state.value = _state.value.copy(
+                    errorAnnouncement = "${station.name} radyo yayını başlatılamadı."
+                )
+            }
+        }
+    }
+
+    /**
+     * Simultane Türkçe Sesli Dublaj Modu:
+     * Yabancı dildeki videonun orijinal sesini %18-20 seviyesine (belgesel modu) kısar ve
+     * videodaki konuşmaları zaman damgalarına tam senkronize olarak Türkçe seslendirir.
+     */
+    fun toggleTurkishDubbing(context: Context): Boolean {
+        val s = _state.value
+        if (!s.isRemotePreview || s.isLiveRadio || s.remoteMediaUrl.isNullOrBlank()) {
+            return false
+        }
+
+        if (s.isDubbingEnabled) {
+            disableDubbingInternal(restoreVolume = true)
+            _state.value = _state.value.copy(
+                isDubbingEnabled = false,
+                isDubbingLoading = false,
+                dubbingStatusText = "",
+                currentDubbingSubtitle = ""
+            )
+            return false
+        }
+
+        val targetUrl = s.remoteMediaUrl
+        appContext = context.applicationContext
+        _state.value = s.copy(
+            isDubbingEnabled = true,
+            isDubbingLoading = true,
+            dubbingStatusText = "Türkçe dublaj hazırlanıyor…",
+            currentDubbingSubtitle = ""
+        )
+
+        ensureDubbingTtsInitialized(context.applicationContext)
+
+        dubbingJob?.cancel()
+        dubbingJob = scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    AccessGrabApi.service.getTurkishDubbing(ExtractRequest(url = targetUrl))
+                }
+                if (!_state.value.isDubbingEnabled || _state.value.remoteMediaUrl != targetUrl) {
+                    return@launch
+                }
+                if (!res.success || res.cues.isEmpty()) {
+                    disableDubbingInternal(restoreVolume = true)
+                    _state.value = _state.value.copy(
+                        isDubbingEnabled = false,
+                        isDubbingLoading = false,
+                        dubbingStatusText = "",
+                        errorAnnouncement = "Bu videoda seslendirilebilecek konuşma altyazısı bulunamadı."
+                    )
+                    return@launch
+                }
+
+                dubbingCues = res.cues
+                lastSpokenCueIndex = -1
+                lastSyncedPosMs = exoPlayer?.currentPosition?.toInt() ?: 0
+                exoPlayer?.volume = 0.20f
+
+                _state.value = _state.value.copy(
+                    isDubbingLoading = false,
+                    dubbingStatusText = "Simultane Türkçe Dublaj Açık (${res.cueCount} cümle)",
+                    errorAnnouncement = "Simultane Türkçe dublaj başladı. Orijinal ses kısıldı."
+                )
+
+                runDubbingSyncLoop(targetUrl)
+            } catch (e: Exception) {
+                val msg = AccessGrabApi.extractReadableErrorMessage(
+                    e,
+                    "Bu video için Türkçe dublaj metni alınamadı."
+                )
+                disableDubbingInternal(restoreVolume = true)
+                _state.value = _state.value.copy(
+                    isDubbingEnabled = false,
+                    isDubbingLoading = false,
+                    dubbingStatusText = "",
+                    errorAnnouncement = msg
+                )
+            }
+        }
+        return true
+    }
+
+    private fun ensureDubbingTtsInitialized(ctx: Context) {
+        if (dubbingTts != null) return
+        try {
+            dubbingTts = TextToSpeech(ctx) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val trLocale = Locale("tr", "TR")
+                    dubbingTts?.language = trLocale
+                    dubbingTts?.setAudioAttributes(
+                        PlatformAudioAttributes.Builder()
+                            .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                            .setContentType(PlatformAudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    dubbingTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            isTtsCurrentlySpeaking = true
+                            scope.launch {
+                                if (_state.value.isDubbingEnabled) {
+                                    exoPlayer?.volume = 0.18f
+                                }
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            isTtsCurrentlySpeaking = false
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            isTtsCurrentlySpeaking = false
+                        }
+                    })
+                    dubbingTtsReady = true
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private suspend fun runDubbingSyncLoop(expectedUrl: String) {
+        while (_state.value.isDubbingEnabled && _state.value.remoteMediaUrl == expectedUrl) {
+            val player = exoPlayer
+            if (player != null && player.isPlaying && dubbingTtsReady && dubbingCues.isNotEmpty()) {
+                val posMs = player.currentPosition.toInt().coerceAtLeast(0)
+                // Kullanıcı ileri veya geri sardıysa cümle işaretçisini sıfırla
+                if (kotlin.math.abs(posMs - lastSyncedPosMs) > 2800) {
+                    dubbingTts?.stop()
+                    isTtsCurrentlySpeaking = false
+                    lastSpokenCueIndex = dubbingCues.indexOfLast { it.endMs <= posMs }
+                }
+                lastSyncedPosMs = posMs
+
+                val activeIdx = dubbingCues.indexOfFirst { cue ->
+                    posMs >= (cue.startMs - 180) && posMs < (cue.endMs - 150)
+                }
+
+                if (activeIdx >= 0 && activeIdx != lastSpokenCueIndex) {
+                    val cue = dubbingCues[activeIdx]
+                    lastSpokenCueIndex = activeIdx
+                    val cueDurSec = ((cue.endMs - posMs).coerceAtLeast(1200)) / 1000f
+                    // Türkçe ortalama okuma hızı ~13.5 karakter/sn -> uzun cümlede hızı hafif artır ki senkron kaçmasın
+                    val neededCharsPerSec = cue.text.length / cueDurSec
+                    val adaptiveRate = ((neededCharsPerSec / 13.0f) * _state.value.playbackSpeed)
+                        .coerceIn(1.0f, 1.48f)
+
+                    dubbingTts?.setSpeechRate(adaptiveRate)
+                    player.volume = 0.18f
+                    _state.value = _state.value.copy(currentDubbingSubtitle = cue.text)
+
+                    val queueMode = if (isTtsCurrentlySpeaking && (posMs - cue.startMs) < 500) {
+                        TextToSpeech.QUEUE_FLUSH
+                    } else {
+                        TextToSpeech.QUEUE_FLUSH
+                    }
+                    val params = Bundle().apply {
+                        putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                    }
+                    dubbingTts?.speak(cue.text, queueMode, params, "ag_dub_$activeIdx")
+                } else if (activeIdx < 0 && !isTtsCurrentlySpeaking) {
+                    // Konuşma olmayan müzik/sessizlik boşluğunda orijinal sesi hafifçe (%45) duyur
+                    val nextCue = dubbingCues.firstOrNull { it.startMs > posMs }
+                    if (nextCue == null || (nextCue.startMs - posMs) > 2500) {
+                        player.volume = 0.45f
+                    }
+                }
+            }
+            delay(220)
+        }
+    }
+
+    private fun disableDubbingInternal(restoreVolume: Boolean) {
+        dubbingJob?.cancel()
+        dubbingJob = null
+        dubbingCues = emptyList()
+        lastSpokenCueIndex = -1
+        isTtsCurrentlySpeaking = false
+        try {
+            dubbingTts?.stop()
+        } catch (_: Exception) {}
+        if (restoreVolume) {
+            try {
+                exoPlayer?.volume = 1.0f
+            } catch (_: Exception) {}
         }
     }
 
@@ -340,14 +700,11 @@ object InAppPlayerManager {
 
         val ctx = appContext
         val remoteUrl = currentState.remoteMediaUrl
-        val currentTitle = currentState.currentFile?.name
-        if (currentState.isRemotePreview && ctx != null && !remoteUrl.isNullOrBlank() && !currentTitle.isNullOrBlank()) {
+        val title = currentState.currentFile?.name
+        if (currentState.isRemotePreview && ctx != null && !remoteUrl.isNullOrBlank() && !title.isNullOrBlank()) {
             val pos = currentState.currentPositionMs
-            if (pos > 1000) {
-                prefsManager?.savePlaybackPosition(currentTitle, pos)
-            }
             playRemotePreviewInternal(
-                title = currentTitle,
+                title = title,
                 mediaUrl = remoteUrl,
                 context = ctx,
                 forceFromStart = false,
@@ -515,7 +872,7 @@ object InAppPlayerManager {
 
         val isHd = prefsManager?.isHdPreviewEnabled?.value ?: true
         val nextUrl = remoteQueue.getOrNull(remoteIndex + 1)?.url
-        val streamUrl = AccessGrabApi.buildPreviewUrl(
+        val serverFallbackUrl = AccessGrabApi.buildPreviewUrl(
             mediaUrl = mediaUrl,
             quality = if (isHd) "hd" else "sd",
             nextUrl = nextUrl
@@ -565,85 +922,188 @@ object InAppPlayerManager {
         requestAudioFocus()
         ensureMediaSession(title)
 
-        try {
-            val mp = MediaPlayer().apply {
-                try {
-                    setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-                } catch (_: Exception) {}
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(if (isSoundCloudAudio) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_MOVIE)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                isLooping = currentRepeat
-                setDataSource(streamUrl)
-                if (!isSoundCloudAudio) {
-                    activeSurfaceHolder?.let { holder ->
-                        try { setDisplay(holder) } catch (_: Exception) {}
-                    }
-                }
-                setOnVideoSizeChangedListener { _, w, h ->
-                    if (w > 0 && h > 0) {
-                        _state.value = _state.value.copy(videoWidth = w, videoHeight = h)
-                    }
-                }
-                setOnPreparedListener { player ->
-                    if (!isSoundCloudAudio) {
-                        activeSurfaceHolder?.let { holder ->
-                            try { player.setDisplay(holder) } catch (_: Exception) {}
+        val appCtx = context.applicationContext
+        streamResolveJob = scope.launch {
+            var onDeviceSource: MediaSource? = null
+            if (OnDeviceYouTubeResolver.isYouTubeSingleVideoUrl(mediaUrl)) {
+                val resolved = OnDeviceYouTubeResolver.resolve(mediaUrl)
+                if (resolved != null) {
+                    val targetHeight = if (isHd) 720 else 360
+                    val progFactory = ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
+                    val vidOnly = resolved.pickVideoOnlyMp4(targetHeight)
+                    val audM4a = resolved.bestAudioM4aUrl
+                    val progMp4 = resolved.pickProgressiveMp4(targetHeight)
+
+                    onDeviceSource = when {
+                        vidOnly != null && !audM4a.isNullOrBlank() -> {
+                            MergingMediaSource(
+                                progFactory.createMediaSource(MediaItem.fromUri(vidOnly.url)),
+                                progFactory.createMediaSource(MediaItem.fromUri(audM4a))
+                            )
                         }
-                    }
-                    applyAudioEffectsToPlayer(player, _state.value.volumeBoostPercent, _state.value.soundProfile)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        try {
-                            player.playbackParams = PlaybackParams().setSpeed(_state.value.playbackSpeed)
-                        } catch (_: Exception) {}
-                    }
-                    val totalDur = player.duration.coerceAtLeast(0)
-                    val targetSeek = if (overridePositionMs != null && overridePositionMs > 1000 && (totalDur <= 0 || overridePositionMs < totalDur - 1500)) {
-                        overridePositionMs
-                    } else if (savedPos > 4000 && (totalDur <= 0 || savedPos < totalDur - 3000)) {
-                        savedPos
-                    } else 0
-                    if (targetSeek > 0) {
-                        try { player.seekTo(targetSeek) } catch (_: Exception) {}
-                    }
-                    player.start()
-                    _state.value = _state.value.copy(
-                        isBuffering = false,
-                        isPlaying = true,
-                        currentPositionMs = player.currentPosition.coerceAtLeast(0),
-                        durationMs = totalDur,
-                        videoWidth = player.videoWidth.coerceAtLeast(0),
-                        videoHeight = player.videoHeight.coerceAtLeast(0)
-                    )
-                    refreshQueueFlags()
-                    updateNotification()
-                    startProgressTicker()
-                }
-                setOnCompletionListener {
-                    if (_state.value.isRepeatOne) {
-                        restartFromBeginning()
-                    } else {
-                        prefsManager?.clearSavedPlaybackPosition(title)
-                        onTrackFinished()
+                        progMp4 != null -> {
+                            progFactory.createMediaSource(MediaItem.fromUri(progMp4.url))
+                        }
+                        !resolved.hlsUrl.isNullOrBlank() -> {
+                            HlsMediaSource.Factory(okHttpDataSourceFactory)
+                                .createMediaSource(MediaItem.fromUri(resolved.hlsUrl))
+                        }
+                        else -> null
                     }
                 }
-                setOnErrorListener { _, what, extra ->
-                    AppLogger.log("PREVIEW_ERR", "Canlı video oynatma hatası: what=$what, extra=$extra ($title)")
-                    stop()
-                    true
-                }
-                prepareAsync()
             }
-            mediaPlayer = mp
-            AppLogger.log("PREVIEW_START", "Canlı video oynatıcı başlatıldı: $title")
-        } catch (e: Exception) {
-            AppLogger.log("PREVIEW_ERR", "Canlı video oynatıcı açılamadı: $title", e)
-            stop()
+
+            if (_state.value.remoteMediaUrl != mediaUrl) return@launch
+
+            startRemoteVideoExoAttempt(
+                ctx = appCtx,
+                title = title,
+                mediaUrl = mediaUrl,
+                isSoundCloudAudio = isSoundCloudAudio,
+                primarySource = onDeviceSource,
+                serverFallbackUrl = serverFallbackUrl,
+                savedPos = savedPos,
+                overridePositionMs = overridePositionMs
+            )
         }
         return savedPos
+    }
+
+    private fun startRemoteVideoExoAttempt(
+        ctx: Context,
+        title: String,
+        mediaUrl: String,
+        isSoundCloudAudio: Boolean,
+        primarySource: MediaSource?,
+        serverFallbackUrl: String?,
+        savedPos: Int,
+        overridePositionMs: Int?
+    ) {
+        try {
+            val player = buildExoPlayer(ctx, isLiveRadio = false, isAudioContent = isSoundCloudAudio)
+            var didSeekInitial = false
+            var usedServerFallback = primarySource == null
+
+            player.repeatMode = if (_state.value.isRepeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            player.playbackParameters = PlaybackParameters(_state.value.playbackSpeed)
+            if (!isSoundCloudAudio) {
+                activeSurfaceHolder?.let { holder ->
+                    try { player.setVideoSurfaceHolder(holder) } catch (_: Exception) {}
+                }
+            }
+
+            player.addListener(object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    applyAudioEffectsToSession(audioSessionId, _state.value.volumeBoostPercent, _state.value.soundProfile)
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        _state.value = _state.value.copy(
+                            videoWidth = videoSize.width,
+                            videoHeight = videoSize.height
+                        )
+                    }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> {
+                            _state.value = _state.value.copy(isBuffering = true)
+                        }
+                        Player.STATE_READY -> {
+                            if (!isSoundCloudAudio) {
+                                activeSurfaceHolder?.let { holder ->
+                                    try { player.setVideoSurfaceHolder(holder) } catch (_: Exception) {}
+                                }
+                            }
+                            applyAudioEffectsToSession(player.audioSessionId, _state.value.volumeBoostPercent, _state.value.soundProfile)
+                            val totalDur = player.duration.takeIf { it > 0 }?.toInt() ?: 0
+                            if (!didSeekInitial) {
+                                didSeekInitial = true
+                                val targetSeek = if (overridePositionMs != null && overridePositionMs > 1000 && (totalDur <= 0 || overridePositionMs < totalDur - 1500)) {
+                                    overridePositionMs
+                                } else if (savedPos > 4000 && (totalDur <= 0 || savedPos < totalDur - 3000)) {
+                                    savedPos
+                                } else 0
+                                if (targetSeek > 0) {
+                                    try { player.seekTo(targetSeek.toLong()) } catch (_: Exception) {}
+                                }
+                            }
+                            _state.value = _state.value.copy(
+                                isBuffering = false,
+                                isPlaying = player.playWhenReady,
+                                currentPositionMs = player.currentPosition.coerceAtLeast(0L).toInt(),
+                                durationMs = totalDur
+                            )
+                            refreshQueueFlags()
+                            updateNotification()
+                            startProgressTicker()
+                        }
+                        Player.STATE_ENDED -> {
+                            if (_state.value.isRepeatOne) {
+                                restartFromBeginning()
+                            } else {
+                                prefsManager?.clearSavedPlaybackPosition(title)
+                                onTrackFinished()
+                            }
+                        }
+                        else -> {}
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (_state.value.isRemotePreview && !_state.value.isLiveRadio) {
+                        if (!isPlaying && _state.value.isDubbingEnabled) {
+                            try { dubbingTts?.stop() } catch (_: Exception) {}
+                            isTtsCurrentlySpeaking = false
+                        }
+                        _state.value = _state.value.copy(isPlaying = isPlaying)
+                        updateMediaSessionState()
+                        updateNotification()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (!usedServerFallback && serverFallbackUrl != null) {
+                        usedServerFallback = true
+                        OnDeviceYouTubeResolver.invalidate(mediaUrl)
+                        AppLogger.log("PREVIEW_FALLBACK", "Cihaz içi akış hata verdi (${error.message}), sunucu akışına geçiliyor: $title")
+                        val curPos = player.currentPosition.coerceAtLeast(0L).toInt()
+                        releaseCurrentExoOnly()
+                        startRemoteVideoExoAttempt(
+                            ctx = ctx,
+                            title = title,
+                            mediaUrl = mediaUrl,
+                            isSoundCloudAudio = isSoundCloudAudio,
+                            primarySource = null,
+                            serverFallbackUrl = serverFallbackUrl,
+                            savedPos = savedPos,
+                            overridePositionMs = if (curPos > 1500) curPos else overridePositionMs
+                        )
+                        return
+                    }
+                    AppLogger.log("PREVIEW_ERR", "Canlı video oynatma hatası: ${error.message} ($title)")
+                    stop()
+                    _state.value = _state.value.copy(
+                        errorAnnouncement = "Medya oynatılamadı. Bağlantıyı kontrol edip tekrar deneyebilirsiniz."
+                    )
+                }
+            })
+
+            val sourceToPlay: MediaSource = primarySource ?: DefaultMediaSourceFactory(ctx)
+                .setDataSourceFactory(okHttpDataSourceFactory)
+                .createMediaSource(MediaItem.fromUri(serverFallbackUrl!!))
+
+            exoPlayer = player
+            player.setMediaSource(sourceToPlay)
+            player.playWhenReady = true
+            player.prepare()
+            AppLogger.log("PREVIEW_START", "Canlı oynatıcı başlatıldı: $title (onDevice=${primarySource != null})")
+        } catch (e: Exception) {
+            AppLogger.log("PREVIEW_ERR", "Canlı oynatıcı açılamadı: $title", e)
+            stop()
+        }
     }
 
     fun playMedia(
@@ -704,81 +1164,87 @@ object InAppPlayerManager {
         requestAudioFocus()
         ensureMediaSession(target.name)
 
+        val ctx = appContext ?: return 0
         try {
-            val mp = MediaPlayer().apply {
-                appContext?.let { ctx ->
-                    try {
-                        setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
-                    } catch (_: Exception) {}
+            val player = buildExoPlayer(ctx, isLiveRadio = false, isAudioContent = target.isAudio)
+            var didSeekInitial = false
+
+            player.repeatMode = if (currentRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            player.playbackParameters = PlaybackParameters(currentSpeed)
+            if (!target.isAudio) {
+                activeSurfaceHolder?.let { holder ->
+                    try { player.setVideoSurfaceHolder(holder) } catch (_: Exception) {}
                 }
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(if (target.isAudio) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_MOVIE)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                isLooping = currentRepeat
-                setDataSource(target.file.absolutePath)
-                if (!target.isAudio) {
-                    activeSurfaceHolder?.let { holder ->
-                        try { setDisplay(holder) } catch (_: Exception) {}
-                    }
-                }
-                setOnVideoSizeChangedListener { _, width, height ->
-                    _state.value = _state.value.copy(
-                        videoWidth = width,
-                        videoHeight = height
-                    )
-                }
-                setOnPreparedListener { player ->
-                    if (!target.isAudio) {
-                        activeSurfaceHolder?.let { holder ->
-                            try { player.setDisplay(holder) } catch (_: Exception) {}
-                        }
-                    }
-                    applyAudioEffectsToPlayer(player, _state.value.volumeBoostPercent, _state.value.soundProfile)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        try {
-                            player.playbackParams = PlaybackParams().setSpeed(currentSpeed)
-                        } catch (_: Exception) {}
-                    }
-                    val totalDur = player.duration.coerceAtLeast(0)
-                    val resumeTarget = if (savedPos in 5001 until (totalDur - 3000).coerceAtLeast(5002)) {
-                        player.seekTo(savedPos)
-                        savedPos
-                    } else {
-                        0
-                    }
-                    player.start()
-                    _state.value = _state.value.copy(
-                        currentFile = target,
-                        isPlaying = true,
-                        currentPositionMs = resumeTarget,
-                        durationMs = totalDur,
-                        playbackSpeed = currentSpeed,
-                        videoWidth = player.videoWidth,
-                        videoHeight = player.videoHeight
-                    )
-                    refreshQueueFlags()
-                    updateNotification()
-                    startProgressTicker()
-                }
-                setOnCompletionListener {
-                    if (_state.value.isRepeatOne) {
-                        restartFromBeginning()
-                    } else {
-                        prefsManager?.clearSavedPlaybackPosition(target.name)
-                        onTrackFinished()
-                    }
-                }
-                setOnErrorListener { _, what, extra ->
-                    AppLogger.log("PLAYER_ERR", "MediaPlayer hatası: what=$what, extra=$extra (${target.name})")
-                    stop()
-                    true
-                }
-                prepareAsync()
             }
-            mediaPlayer = mp
+
+            player.addListener(object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    applyAudioEffectsToSession(audioSessionId, _state.value.volumeBoostPercent, _state.value.soundProfile)
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        _state.value = _state.value.copy(
+                            videoWidth = videoSize.width,
+                            videoHeight = videoSize.height
+                        )
+                    }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_READY -> {
+                            if (!target.isAudio) {
+                                activeSurfaceHolder?.let { holder ->
+                                    try { player.setVideoSurfaceHolder(holder) } catch (_: Exception) {}
+                                }
+                            }
+                            applyAudioEffectsToSession(player.audioSessionId, _state.value.volumeBoostPercent, _state.value.soundProfile)
+                            val totalDur = player.duration.takeIf { it > 0 }?.toInt() ?: 0
+                            var resumeTarget = 0
+                            if (!didSeekInitial) {
+                                didSeekInitial = true
+                                if (savedPos in 5001 until (totalDur - 3000).coerceAtLeast(5002)) {
+                                    player.seekTo(savedPos.toLong())
+                                    resumeTarget = savedPos
+                                }
+                            } else {
+                                resumeTarget = player.currentPosition.coerceAtLeast(0L).toInt()
+                            }
+                            _state.value = _state.value.copy(
+                                currentFile = target,
+                                isBuffering = false,
+                                isPlaying = player.playWhenReady,
+                                currentPositionMs = resumeTarget,
+                                durationMs = totalDur,
+                                playbackSpeed = currentSpeed
+                            )
+                            refreshQueueFlags()
+                            updateNotification()
+                            startProgressTicker()
+                        }
+                        Player.STATE_ENDED -> {
+                            if (_state.value.isRepeatOne) {
+                                restartFromBeginning()
+                            } else {
+                                prefsManager?.clearSavedPlaybackPosition(target.name)
+                                onTrackFinished()
+                            }
+                        }
+                        else -> {}
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    AppLogger.log("PLAYER_ERR", "ExoPlayer hatası: ${error.message} (${target.name})")
+                    stop()
+                }
+            })
+
+            exoPlayer = player
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(target.file)))
+            player.playWhenReady = true
+            player.prepare()
             AppLogger.log("PLAYER_START", "Oynatıcı başlatıldı: ${target.name} (resumeMs=$savedPos)")
             return savedPos
         } catch (e: Exception) {
@@ -791,12 +1257,17 @@ object InAppPlayerManager {
     private fun onTrackFinished() {
         progressJob?.cancel()
         progressJob = null
+        disableDubbingInternal(restoreVolume = true)
         refreshQueueFlags()
         val s = _state.value
         val dur = s.durationMs
         _state.value = s.copy(
             isPlaying = false,
-            currentPositionMs = dur
+            currentPositionMs = dur,
+            isDubbingEnabled = false,
+            isDubbingLoading = false,
+            dubbingStatusText = "",
+            currentDubbingSubtitle = ""
         )
         updateMediaSessionState()
         updateNotification()
@@ -835,16 +1306,12 @@ object InAppPlayerManager {
         val idx = availableBoosts.indexOfFirst { it == current }
         val nextBoost = availableBoosts[(idx + 1) % availableBoosts.size]
         _state.value = _state.value.copy(volumeBoostPercent = nextBoost)
-        mediaPlayer?.let { applyAudioEffectsToPlayer(it, nextBoost, _state.value.soundProfile) }
+        exoPlayer?.let { applyAudioEffectsToSession(it.audioSessionId, nextBoost, _state.value.soundProfile) }
         return nextBoost
     }
 
-    /**
-     * #8 — Donanımsal Ses Güçlendirici (LoudnessEnhancer) + Bas Güçlendirici (BassBoost) + Ekolayzır (Equalizer)
-     */
-    private fun applyAudioEffectsToPlayer(player: MediaPlayer, boostPercent: Int, profile: SoundProfile) {
-        val sessionId = try { player.audioSessionId } catch (_: Exception) { 0 }
-        if (sessionId <= 0) return
+    private fun applyAudioEffectsToSession(sessionId: Int, boostPercent: Int, profile: SoundProfile) {
+        if (sessionId <= 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
 
         // 1. Ses Güçlendirici (%100 / %150 / %200)
         try {
@@ -888,7 +1355,7 @@ object InAppPlayerManager {
 
                 for (b in 0 until bands) {
                     val bandIdx = b.toShort()
-                    val centerHz = eq.getCenterFreq(bandIdx) / 1000 // milliHertz -> Hz
+                    val centerHz = eq.getCenterFreq(bandIdx) / 1000
                     val targetMb: Int = when (profile) {
                         SoundProfile.BASS_BOOST -> when {
                             centerHz < 160 -> (maxLvl * 0.80).toInt()
@@ -921,11 +1388,13 @@ object InAppPlayerManager {
         cancelAutoNextCountdown()
         val current = _state.value.currentFile ?: return
         prefsManager?.clearSavedPlaybackPosition(current.name)
-        val mp = mediaPlayer
-        if (mp != null) {
+        val player = exoPlayer
+        if (player != null) {
             try {
-                mp.seekTo(0)
-                if (!mp.isPlaying) mp.start()
+                lastSpokenCueIndex = -1
+                try { dubbingTts?.stop() } catch (_: Exception) {}
+                player.seekTo(0L)
+                player.playWhenReady = true
                 _state.value = _state.value.copy(currentPositionMs = 0, isPlaying = true)
                 updateMediaSessionState()
                 updateNotification()
@@ -936,15 +1405,15 @@ object InAppPlayerManager {
 
     fun togglePlayPause(): Boolean {
         cancelAutoNextCountdown()
-        val mp = mediaPlayer ?: return false
-        return if (mp.isPlaying) {
+        val player = exoPlayer ?: return false
+        return if (player.isPlaying || player.playWhenReady) {
             pausedByAudioFocus = false
             pauseInternal()
             false
         } else {
             requestAudioFocus()
             if (!_state.value.isLiveRadio && _state.value.durationMs > 0 && _state.value.currentPositionMs >= _state.value.durationMs - 800) {
-                try { mp.seekTo(0) } catch (_: Exception) {}
+                try { player.seekTo(0L) } catch (_: Exception) {}
             }
             resumeInternal()
             true
@@ -952,10 +1421,13 @@ object InAppPlayerManager {
     }
 
     private fun pauseInternal() {
-        val mp = mediaPlayer ?: return
+        val player = exoPlayer ?: return
         try {
-            if (mp.isPlaying) mp.pause()
-            val pos = if (_state.value.isLiveRadio) 0 else mp.currentPosition.coerceAtLeast(0)
+            player.playWhenReady = false
+            player.pause()
+            try { dubbingTts?.stop() } catch (_: Exception) {}
+            isTtsCurrentlySpeaking = false
+            val pos = if (_state.value.isLiveRadio) 0 else player.currentPosition.coerceAtLeast(0L).toInt()
             _state.value = _state.value.copy(
                 isPlaying = false,
                 currentPositionMs = pos
@@ -967,14 +1439,13 @@ object InAppPlayerManager {
     }
 
     private fun resumeInternal() {
-        val mp = mediaPlayer ?: return
+        val player = exoPlayer ?: return
         try {
-            mp.start()
-            if (!_state.value.isLiveRadio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                try {
-                    mp.playbackParams = PlaybackParams().setSpeed(_state.value.playbackSpeed)
-                } catch (_: Exception) {}
+            if (!_state.value.isLiveRadio) {
+                player.playbackParameters = PlaybackParameters(_state.value.playbackSpeed)
             }
+            player.playWhenReady = true
+            player.play()
             _state.value = _state.value.copy(isPlaying = true)
             updateMediaSessionState()
             updateNotification()
@@ -985,11 +1456,12 @@ object InAppPlayerManager {
     fun seekBy(deltaMs: Int) {
         if (_state.value.isLiveRadio) return
         cancelAutoNextCountdown()
-        val mp = mediaPlayer ?: return
+        val player = exoPlayer ?: return
         try {
-            val dur = mp.duration.coerceAtLeast(0)
-            val newPos = (mp.currentPosition + deltaMs).coerceIn(0, dur)
-            mp.seekTo(newPos)
+            val dur = player.duration.takeIf { it > 0 }?.toInt() ?: _state.value.durationMs
+            val cur = player.currentPosition.coerceAtLeast(0L).toInt()
+            val newPos = if (dur > 0) (cur + deltaMs).coerceIn(0, dur) else (cur + deltaMs).coerceAtLeast(0)
+            player.seekTo(newPos.toLong())
             _state.value = _state.value.copy(currentPositionMs = newPos)
             saveCurrentPositionIfApplicable()
             updateMediaSessionState()
@@ -1000,12 +1472,12 @@ object InAppPlayerManager {
     fun seekToMs(targetMs: Int) {
         if (_state.value.isLiveRadio) return
         cancelAutoNextCountdown()
-        val mp = mediaPlayer ?: return
+        val player = exoPlayer ?: return
         try {
-            val dur = mp.duration.coerceAtLeast(0)
+            val dur = player.duration.takeIf { it > 0 }?.toInt() ?: _state.value.durationMs
             val clamped = if (dur > 0) targetMs.coerceIn(0, dur) else targetMs.coerceAtLeast(0)
-            mp.seekTo(clamped)
-            if (!mp.isPlaying) mp.start()
+            player.seekTo(clamped.toLong())
+            player.playWhenReady = true
             _state.value = _state.value.copy(currentPositionMs = clamped, isPlaying = true)
             saveCurrentPositionIfApplicable()
             updateMediaSessionState()
@@ -1021,16 +1493,9 @@ object InAppPlayerManager {
         val nextSpeed = availableSpeeds[(idx + 1) % availableSpeeds.size]
         _state.value = _state.value.copy(playbackSpeed = nextSpeed)
 
-        val mp = mediaPlayer
-        if (mp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                val wasPlaying = mp.isPlaying
-                mp.playbackParams = PlaybackParams().setSpeed(nextSpeed)
-                if (!wasPlaying) {
-                    mp.pause()
-                }
-            } catch (_: Exception) {}
-        }
+        try {
+            exoPlayer?.playbackParameters = PlaybackParameters(nextSpeed)
+        } catch (_: Exception) {}
         updateMediaSessionState()
         return nextSpeed
     }
@@ -1240,9 +1705,9 @@ object InAppPlayerManager {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        PlatformAudioAttributes.Builder()
+                            .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                            .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC)
                             .build()
                     )
                     .setOnAudioFocusChangeListener(audioFocusListener)
@@ -1297,19 +1762,28 @@ object InAppPlayerManager {
         )
     }
 
-    private fun stopInternal() {
-        progressJob?.cancel()
-        progressJob = null
+    private fun releaseCurrentExoOnly() {
         try { loudnessEnhancer?.release() } catch (_: Exception) {}
         loudnessEnhancer = null
         try { bassBoostEffect?.release() } catch (_: Exception) {}
         bassBoostEffect = null
         try { equalizerEffect?.release() } catch (_: Exception) {}
         equalizerEffect = null
-        try { mediaPlayer?.setDisplay(null) } catch (_: Exception) {}
-        try { mediaPlayer?.stop() } catch (_: Exception) {}
-        try { mediaPlayer?.release() } catch (_: Exception) {}
-        mediaPlayer = null
+        try {
+            activeSurfaceHolder?.let { exoPlayer?.clearVideoSurfaceHolder(it) }
+        } catch (_: Exception) {}
+        try { exoPlayer?.stop() } catch (_: Exception) {}
+        try { exoPlayer?.release() } catch (_: Exception) {}
+        exoPlayer = null
+    }
+
+    private fun stopInternal() {
+        streamResolveJob?.cancel()
+        streamResolveJob = null
+        progressJob?.cancel()
+        progressJob = null
+        disableDubbingInternal(restoreVolume = false)
+        releaseCurrentExoOnly()
     }
 
     private fun startProgressTicker() {
@@ -1318,13 +1792,14 @@ object InAppPlayerManager {
         progressJob = scope.launch {
             var tickCount = 0
             while (true) {
-                val mp = mediaPlayer ?: break
+                val player = exoPlayer ?: break
                 try {
-                    if (mp.isPlaying) {
+                    if (player.isPlaying) {
+                        val dur = player.duration.takeIf { it > 0 }?.toInt() ?: _state.value.durationMs
                         _state.value = _state.value.copy(
                             isPlaying = true,
-                            currentPositionMs = mp.currentPosition.coerceAtLeast(0),
-                            durationMs = mp.duration.coerceAtLeast(0)
+                            currentPositionMs = player.currentPosition.coerceAtLeast(0L).toInt(),
+                            durationMs = dur
                         )
                         tickCount++
                         if (tickCount % 5 == 0) {

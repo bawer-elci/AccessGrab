@@ -12,6 +12,7 @@ import com.baverelci.accessgrab.audio.MusicRecognizerHelper
 import com.baverelci.accessgrab.data.AppLogger
 import com.baverelci.accessgrab.data.PreferencesManager
 import com.baverelci.accessgrab.downloader.DownloadHelper
+import com.baverelci.accessgrab.extractor.OnDeviceYouTubeResolver
 import com.baverelci.accessgrab.network.AccessGrabApi
 import com.baverelci.accessgrab.network.AnnouncementInfo
 import com.baverelci.accessgrab.network.ExtractRequest
@@ -727,7 +728,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
-                val response = AccessGrabApi.service.extractMedia(ExtractRequest(url = cleanUrl))
+                val response = if (OnDeviceYouTubeResolver.isYouTubeSingleVideoUrl(cleanUrl)) {
+                    val onDevice = OnDeviceYouTubeResolver.resolve(cleanUrl)
+                    onDevice?.toExtractResponse(cleanUrl)
+                        ?: AccessGrabApi.service.extractMedia(ExtractRequest(url = cleanUrl))
+                } else {
+                    AccessGrabApi.service.extractMedia(ExtractRequest(url = cleanUrl))
+                }
                 AppLogger.log("EXTRACT_OK", "Medya bulundu: [${response.platform}] ${response.title} (${response.durationFormatted})")
                 _uiState.value = UiState.MediaReady(response)
 
@@ -745,8 +752,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 android.util.Log.e("AccessGrab", "Extract error: ${e.message}", e)
                 AppLogger.log("EXTRACT_ERR", "Medya analiz hatası ($cleanUrl)", e)
-                val errorMsg = e.localizedMessage ?: "Sunucuya bağlanılamadı. Lütfen tekrar deneyin."
-                _uiState.value = UiState.Error("Hata: $errorMsg", canRetry = true)
+                val errorMsg = AccessGrabApi.extractReadableErrorMessage(
+                    e,
+                    "Medya bilgisi alınamadı. Bağlantıyı kontrol edip tekrar deneyin."
+                )
+                _uiState.value = UiState.Error(errorMsg, canRetry = true)
             }
         }
     }
@@ -897,10 +907,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSearchResultForQuality(item: SearchResultItem) {
-        // Sunucu önbelleğini önceden ısıt: izleme/indirme anında açılsın.
+        // Cihaz içi YouTube veya sunucu önbelleğini önceden ısıt: izleme/indirme anında açılsın.
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                AccessGrabApi.service.extractMedia(ExtractRequest(url = item.url))
+                if (OnDeviceYouTubeResolver.isYouTubeSingleVideoUrl(item.url)) {
+                    OnDeviceYouTubeResolver.resolve(item.url)
+                } else {
+                    AccessGrabApi.service.extractMedia(ExtractRequest(url = item.url))
+                }
             } catch (_: Exception) {}
         }
         _uiState.value = UiState.MediaReady(
@@ -1222,7 +1236,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun extractAllUrlsFromText(text: String): List<String> {
-        val urlRegex = "https?://[\\w\\d:#@%/;$()~_?\\+-=\\\\.&]+"
+        val urlRegex = "https?://(?:(?!https?://)[\\w\\d:#@%/;$()~_?\\+-=\\\\.&])+"
         val pattern = Pattern.compile(urlRegex, Pattern.CASE_INSENSITIVE)
         val matcher = pattern.matcher(text)
         val list = mutableListOf<String>()
@@ -1263,6 +1277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             u.contains("dailymotion.com") ||
             u.contains("dai.ly") ||
             u.contains("vimeo.com") ||
-            u.contains("twitch.tv")
+            u.contains("twitch.tv") ||
+            u.contains("kick.com")
     }
 }
