@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.baverelci.accessgrab.accessibility.AccessibilityHelper
 import com.baverelci.accessgrab.audio.MusicRecognizerHelper
 import com.baverelci.accessgrab.data.AppLogger
 import com.baverelci.accessgrab.data.PreferencesManager
@@ -351,9 +352,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val res = AccessGrabApi.service.getRadioStations(category = "search", query = q, limit = 40)
                 _isLoadingRadios.value = false
                 _radioStations.value = res.stations
+                if (prefs.isCompletionSoundEnabled.value) {
+                    if (res.stations.isNotEmpty()) {
+                        AccessibilityHelper.playSearchResultSound(getApplication())
+                    } else {
+                        AccessibilityHelper.playErrorAlertSound(getApplication())
+                    }
+                }
                 _queueFeedbackMessage.value = "\"$q\" için ${res.stations.size} radyo istasyonu bulundu."
             } catch (e: Exception) {
                 _isLoadingRadios.value = false
+                if (prefs.isCompletionSoundEnabled.value) {
+                    AccessibilityHelper.playErrorAlertSound(getApplication())
+                }
                 _queueFeedbackMessage.value = "Radyo araması yapılamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
             }
         }
@@ -384,14 +395,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _savedSearchState.value = readyState
                     _uiState.value = readyState
                     _searchFocusTrigger.value += 1
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playSearchResultSound(getApplication())
+                    }
                     AppLogger.log("RADIO_RECOGNIZE_OK", "Radyo şarkısı tanındı: $queryTitle")
                     onRecognizedFound(best, list, queryTitle)
                 } else {
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playErrorAlertSound(getApplication())
+                    }
                     _queueFeedbackMessage.value = response.message?.takeIf { it.isNotBlank() }
                         ?: "Radyoda şu an tanımlanabilir bir şarkı bulunamadı (spiker konuşması veya reklam olabilir)."
                 }
             } catch (e: Exception) {
                 _isRecognizingRadioSong.value = false
+                if (prefs.isCompletionSoundEnabled.value) {
+                    AccessibilityHelper.playErrorAlertSound(getApplication())
+                }
                 _queueFeedbackMessage.value = "Radyo şarkısı tanımlanamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
             }
         }
@@ -523,10 +543,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _savedSearchState.value = readyState
                     _uiState.value = readyState
                     _musicAssistantState.value = MusicAssistantState.Idle
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playSearchResultSound(getApplication())
+                    }
 
                     AppLogger.log("MUSIC_ASSIST_OK", "Şarkı tanındı: $queryTitle")
                     onRecognizedPlay(best, list, queryTitle)
                 } else {
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playErrorAlertSound(getApplication())
+                    }
                     val msg = response.message?.takeIf { it.isNotBlank() }
                         ?: "Çalan müzik tanınamadı. Lütfen telefonu müziğin kaynağına yaklaştırıp tekrar deneyin."
                     _musicAssistantState.value = MusicAssistantState.Error(msg)
@@ -536,6 +562,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _musicAssistantState.value = MusicAssistantState.Idle
             } catch (e: Exception) {
                 MusicRecognizerHelper.cancelActiveRecording()
+                if (prefs.isCompletionSoundEnabled.value) {
+                    AccessibilityHelper.playErrorAlertSound(getApplication())
+                }
                 _musicAssistantState.value = MusicAssistantState.Error(
                     "Müzik tanıma servisine ulaşılamadı: ${e.localizedMessage ?: "Bağlantınızı kontrol edin."}"
                 )
@@ -780,10 +809,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _savedSearchState.value = ready
                     _uiState.value = ready
                     _searchFocusTrigger.value += 1
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playSearchResultSound(getApplication())
+                    }
                 }
             } catch (e: Exception) {
-                val errorMsg = e.localizedMessage ?: "Oynatma listesi alınamadı."
-                _uiState.value = UiState.Error("Hata: $errorMsg", canRetry = true)
+                val errorMsg = AccessGrabApi.extractReadableErrorMessage(e, "Oynatma listesi alınamadı.")
+                _uiState.value = UiState.Error(errorMsg, canRetry = true)
             }
         }
     }
@@ -807,9 +839,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _savedSearchState.value = ready
                     _uiState.value = ready
                     _searchFocusTrigger.value += 1
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playSearchResultSound(getApplication())
+                    }
                 }
             } catch (e: Exception) {
-                _uiState.value = UiState.Error("Trend listesi alınamadı: ${e.localizedMessage}", canRetry = true)
+                _uiState.value = UiState.Error("Trend listesi alınamadı: ${AccessGrabApi.extractReadableErrorMessage(e, "Bağlantı hatası")}", canRetry = true)
             }
         }
     }
@@ -859,10 +894,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _savedSearchState.value = ready
                     _uiState.value = ready
                     _searchFocusTrigger.value += 1
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playSearchResultSound(getApplication())
+                    }
                 }
             } catch (e: Exception) {
                 AppLogger.log("SEARCH_ERR", "Arama hatası ($query)", e)
-                val errorMsg = e.localizedMessage ?: "Arama sunucusuna bağlanılamadı."
+                val errorMsg = AccessGrabApi.extractReadableErrorMessage(e, "Arama sunucusuna bağlanılamadı.")
                 _uiState.value = UiState.Error("Arama hatası: $errorMsg", canRetry = true)
             }
         }
@@ -892,6 +930,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _savedSearchState.value = updated
                 if (_uiState.value is UiState.SearchResultsReady) {
                     _uiState.value = updated
+                }
+                if (prefs.isCompletionSoundEnabled.value) {
+                    AccessibilityHelper.playSearchResultSound(getApplication())
                 }
                 _queueFeedbackMessage.value = "\"${currentState.query}\" için toplam ${mergedResults.size} arama sonucu listelendi."
             } catch (e: Exception) {
@@ -1044,6 +1085,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (result.isSuccess) {
                     val savedFile = result.getOrNull()
                     AppLogger.log("DOWNLOAD_OK", "İndirme tamamlandı: ${savedFile?.name} (${savedFile?.length()} bayt)")
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playDownloadCompleteSound(appContext)
+                    }
                     DownloadNotificationHelper.showCompletedNotification(
                         context = appContext,
                         title = title,
@@ -1168,6 +1212,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             changelog = info.changelog,
                             versionCode = info.latestVersionCode
                         )
+                    } else if (isManual && prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playCustomNotificationChime(app)
                     }
                 } else {
                     _updateInfo.value = null
@@ -1180,6 +1226,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 android.util.Log.e("AccessGrab", "Update check error: ${e.message}", e)
                 _isCheckingUpdate.value = false
                 if (isManual) {
+                    if (prefs.isCompletionSoundEnabled.value) {
+                        AccessibilityHelper.playErrorAlertSound(getApplication())
+                    }
                     val err = "Güncelleme sunucusuna bağlanılamadı: ${e.localizedMessage ?: "Lütfen internet bağlantınızı kontrol edin."}"
                     _updateStatusMessage.value = err
                     _updateErrorMessage.value = err

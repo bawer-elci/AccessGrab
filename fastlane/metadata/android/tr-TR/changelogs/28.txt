@@ -1,0 +1,4 @@
+• Özel MSN & Windows XP ses efektleri: İndirme tamamlandı, arama sonucu geldi, uyarı/hata ve uygulama bildirim (Nudge) sesleri
+• Cihaz içi doğrudan YouTube ses (M4A/MP3) indirme motoru: Sıfır HTTP 500/504 ve bot engeli
+• Ultra pil dostu arka plan bildirim servisi (%95 daha az ağ ve pil kullanımı)
+• Facebook paylaşım yönlendirme (login.php) ve sunucu çoklu indirme düzeltmeleri

@@ -19,8 +19,11 @@ import com.baverelci.accessgrab.accessibility.AccessibilityHelper
 
 object UpdateNotificationHelper {
 
-    const val UPDATE_CHANNEL_ID = "accessgrab_updates_chime_v3"
-    const val ANNOUNCEMENT_CHANNEL_ID = "accessgrab_announcements_chime_v3"
+    private const val LEGACY_UPDATE_CHANNEL_ID = "accessgrab_updates_chime_v3"
+    private const val LEGACY_ANNOUNCEMENT_CHANNEL_ID = "accessgrab_announcements_chime_v3"
+
+    const val UPDATE_CHANNEL_ID = "accessgrab_updates_nudge_v4"
+    const val ANNOUNCEMENT_CHANNEL_ID = "accessgrab_announcements_nudge_v4"
     const val SYNC_GUARD_CHANNEL_ID = "accessgrab_bg_guard_silent_v1"
 
     const val UPDATE_NOTIFICATION_ID = 1001
@@ -28,11 +31,20 @@ object UpdateNotificationHelper {
     const val FOREGROUND_GUARD_NOTIFICATION_ID = 4401
 
     private fun getCustomChimeUri(context: Context): Uri {
-        return Uri.parse("android.resource://${context.packageName}/${R.raw.accessgrab_chime}")
+        return Uri.parse("android.resource://${context.packageName}/${R.raw.sfx_app_notification}")
     }
 
     fun createNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val notificationManager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            // Eski kanal ses önbelleğini temizle ki yeni MSN Nudge sesi anında devreye girsin
+            try {
+                notificationManager.deleteNotificationChannel(LEGACY_UPDATE_CHANNEL_ID)
+                notificationManager.deleteNotificationChannel(LEGACY_ANNOUNCEMENT_CHANNEL_ID)
+            } catch (_: Exception) {}
+
             val soundUri = getCustomChimeUri(context)
             val audioAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -41,10 +53,10 @@ object UpdateNotificationHelper {
 
             val updateChannel = NotificationChannel(
                 UPDATE_CHANNEL_ID,
-                "Uygulama Güncellemeleri (Özel Melodili)",
+                "Uygulama Güncellemeleri (Özel Bildirim Sesi)",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "AccessGrab yeni sürüm çıktığında özel melodiyle bildirim gönderir"
+                description = "AccessGrab yeni sürüm çıktığında özel bildirim sesiyle haber verir"
                 setSound(soundUri, audioAttrs)
                 enableVibration(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -66,15 +78,13 @@ object UpdateNotificationHelper {
                 "Arka Plan Bildirim Servisi (Sessiz)",
                 NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "Uygulama kapalıyken anlık bildirim ve güncellemeleri yakalamak için sessiz çalışır"
+                description = "Uygulama kapalıyken bildirim ve güncellemeleri yakalamak için düşük güçte sessiz çalışır"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
 
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.createNotificationChannel(updateChannel)
             notificationManager.createNotificationChannel(announcementChannel)
             notificationManager.createNotificationChannel(guardChannel)
@@ -96,7 +106,7 @@ object UpdateNotificationHelper {
         return NotificationCompat.Builder(context, SYNC_GUARD_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle("AccessGrab Bildirim Servisi Aktif")
-            .setContentText("Yeni güncellemeler ve duyurular arka planda dinleniyor")
+            .setContentText("Yeni güncellemeler ve duyurular pil dostu modda dinleniyor")
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
@@ -129,8 +139,8 @@ object UpdateNotificationHelper {
 
             val intent = Intent(appContext, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("OPEN_TAB", 2) // Ayarlar sekmesini aç
-                putExtra("AUTO_CHECK_UPDATE", true) // Doğrudan güncelleme kurulum penceresini aç
+                putExtra("OPEN_TAB", 2)
+                putExtra("AUTO_CHECK_UPDATE", true)
             }
 
             val notifId = UPDATE_NOTIFICATION_ID + (versionCode and 0xFF)

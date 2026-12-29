@@ -98,21 +98,35 @@ object DownloadHelper {
             try { wakeLock?.acquire(15 * 60 * 1000L) } catch (_: Exception) {}
             try { wifiLock?.acquire() } catch (_: Exception) {}
 
-            // 1) YOUTUBE MP4 İÇİN CİHAZ İÇİ DOĞRUDAN HIZLI İNDİRME & DONANIMSAL MEDIAMUXER BİRLEŞTİRME
-            if (ext == "mp4" && OnDeviceYouTubeResolver.isYouTubeSingleVideoUrl(cleanMediaUrl)) {
-                val onDeviceResult = tryDownloadYouTubeMp4OnDevice(
-                    context = context,
-                    mediaUrl = cleanMediaUrl,
-                    quality = quality,
-                    appAccessGrabDir = appAccessGrabDir,
-                    finalAppFile = finalAppFile,
-                    fileName = fileName,
-                    mimeType = mimeType,
-                    onProgress = onProgress
-                )
-                if (onDeviceResult != null) {
-                    activeCall = null
-                    return@withContext Result.success(onDeviceResult)
+            // 1) YOUTUBE MP4 & SES (M4A/MP3) İÇİN CİHAZ İÇİ DOĞRUDAN HIZLI İNDİRME & DONANIMSAL MEDIAMUXER
+            if (OnDeviceYouTubeResolver.isYouTubeSingleVideoUrl(cleanMediaUrl)) {
+                if (ext == "mp4") {
+                    val onDeviceResult = tryDownloadYouTubeMp4OnDevice(
+                        context = context,
+                        mediaUrl = cleanMediaUrl,
+                        quality = quality,
+                        appAccessGrabDir = appAccessGrabDir,
+                        finalAppFile = finalAppFile,
+                        fileName = fileName,
+                        mimeType = mimeType,
+                        onProgress = onProgress
+                    )
+                    if (onDeviceResult != null) {
+                        activeCall = null
+                        return@withContext Result.success(onDeviceResult)
+                    }
+                } else {
+                    val onDeviceAudioResult = tryDownloadYouTubeAudioOnDevice(
+                        context = context,
+                        mediaUrl = cleanMediaUrl,
+                        title = title,
+                        appAccessGrabDir = appAccessGrabDir,
+                        onProgress = onProgress
+                    )
+                    if (onDeviceAudioResult != null) {
+                        activeCall = null
+                        return@withContext Result.success(onDeviceAudioResult)
+                    }
                 }
             }
 
@@ -469,6 +483,111 @@ object DownloadHelper {
             try {
                 if (muxerStarted) muxer?.stop()
             } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
+        }
+    }
+
+    private suspend fun tryDownloadYouTubeAudioOnDevice(
+        context: Context,
+        mediaUrl: String,
+        title: String,
+        appAccessGrabDir: File,
+        onProgress: (progress: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): File? {
+        val rawAudioTmp = File(appAccessGrabDir, ".yt_raw_aud_${System.currentTimeMillis()}.m4a")
+        val cleanMuxTmp = File(appAccessGrabDir, ".yt_clean_aud_${System.currentTimeMillis()}.m4a")
+        val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ\\s_-]"), "")
+            .trim()
+            .take(60)
+            .ifEmpty { "AccessGrab_Ses" }
+        val audioFileName = "$sanitizedTitle.m4a"
+        val finalAudioFile = File(appAccessGrabDir, audioFileName)
+
+        try {
+            val resolved = OnDeviceYouTubeResolver.resolve(mediaUrl) ?: return null
+            val audioUrl = resolved.bestAudioM4aUrl ?: return null
+
+            val ok = downloadDirectUrlToFile(audioUrl, rawAudioTmp) { dl, tot ->
+                val pct = if (tot > 0L) ((dl * 94) / tot).toInt().coerceIn(0, 94) else 0
+                onProgress(pct, dl, tot)
+            }
+            if (!ok || !rawAudioTmp.exists() || rawAudioTmp.length() < 4096L) return null
+
+            coroutineContext.ensureActive()
+            onProgress(96, rawAudioTmp.length(), rawAudioTmp.length())
+
+            val remuxed = remuxPureM4aAudio(rawAudioTmp, cleanMuxTmp)
+            val sourceReady = if (remuxed && cleanMuxTmp.exists() && cleanMuxTmp.length() > 4096L) {
+                cleanMuxTmp
+            } else {
+                rawAudioTmp
+            }
+
+            if (finalAudioFile.exists()) finalAudioFile.delete()
+            if (!sourceReady.renameTo(finalAudioFile)) {
+                sourceReady.copyTo(finalAudioFile, overwrite = true)
+            }
+            val exported = exportToPublicDownloads(context, finalAudioFile, audioFileName, "audio/mp4")
+            val finalLen = finalAudioFile.length()
+            onProgress(100, finalLen, finalLen)
+            AppLogger.log("ONDEVICE_AUDIO_OK", "Cihaz içi YouTube M4A yüksek kaliteli ses indirildi: $audioFileName")
+            return exported ?: finalAudioFile
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            OnDeviceYouTubeResolver.invalidate(mediaUrl)
+            AppLogger.log("ONDEVICE_AUDIO_FALLBACK", "Cihaz içi YouTube ses indirme sunucuya devredildi: ${e.message}")
+            return null
+        } finally {
+            try { rawAudioTmp.delete() } catch (_: Exception) {}
+            try { cleanMuxTmp.delete() } catch (_: Exception) {}
+        }
+    }
+
+    private fun remuxPureM4aAudio(inputFile: File, outputFile: File): Boolean {
+        var extractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        var started = false
+        try {
+            extractor = MediaExtractor().apply { setDataSource(inputFile.absolutePath) }
+            var audioTrack = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrack = i
+                    format = fmt
+                    break
+                }
+            }
+            if (audioTrack < 0 || format == null) return false
+            extractor.selectTrack(audioTrack)
+            if (outputFile.exists()) outputFile.delete()
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val dstTrack = muxer.addTrack(format)
+            muxer.start()
+            started = true
+
+            val buf = ByteBuffer.allocate(256 * 1024)
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                info.offset = 0
+                info.size = extractor.readSampleData(buf, 0)
+                if (info.size < 0) break
+                info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else 0
+                muxer.writeSampleData(dstTrack, buf, info)
+                extractor.advance()
+            }
+            return true
+        } catch (_: Exception) {
+            return false
+        } finally {
+            try { extractor?.release() } catch (_: Exception) {}
+            try { if (started) muxer?.stop() } catch (_: Exception) {}
             try { muxer?.release() } catch (_: Exception) {}
         }
     }

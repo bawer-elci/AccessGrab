@@ -12,8 +12,9 @@ import com.baverelci.accessgrab.MainActivity
 
 object DownloadNotificationHelper {
 
+    private const val LEGACY_COMPLETE_CHANNEL_ID = "accessgrab_download_complete"
     private const val PROGRESS_CHANNEL_ID = "accessgrab_download_progress"
-    private const val COMPLETE_CHANNEL_ID = "accessgrab_download_complete"
+    private const val COMPLETE_CHANNEL_ID = "accessgrab_download_complete_silent_v2"
     private const val PROGRESS_NOTIFICATION_ID = 2001
     private const val COMPLETE_NOTIFICATION_ID = 2002
 
@@ -31,12 +32,17 @@ object DownloadNotificationHelper {
                 enableVibration(false)
             }
 
+            try {
+                nm.deleteNotificationChannel(LEGACY_COMPLETE_CHANNEL_ID)
+            } catch (_: Exception) {}
+
             val completeChannel = NotificationChannel(
                 COMPLETE_CHANNEL_ID,
                 "Tamamlanan İndirmeler",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "İndirme tamamlandığında bildirim gönderir"
+                description = "İndirme tamamlandığında bildirim gönderir (ses uygulama ayarından yönetilir)"
+                setSound(null, null)
             }
 
             nm.createNotificationChannel(progressChannel)

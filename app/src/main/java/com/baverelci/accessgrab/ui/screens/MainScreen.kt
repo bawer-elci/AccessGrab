@@ -393,7 +393,7 @@ fun MainScreen(
             }
             is UiState.DownloadCompleted -> {
                 if (isHaptic) AccessibilityHelper.vibrateSuccess(context)
-                if (isCompletionSound) AccessibilityHelper.playCompletionSound()
+                if (isCompletionSound) AccessibilityHelper.playDownloadCompleteSound(context)
                 val suffix = if (savedSearchState != null) " Arama listeniz ekranda hazır duruyor." else ""
                 AccessibilityHelper.announce(view, "İndirme tamamlandı: ${state.title}.$suffix")
             }
@@ -403,6 +403,7 @@ fun MainScreen(
             }
             is UiState.Error -> {
                 if (isHaptic) AccessibilityHelper.vibrateError(context)
+                if (isCompletionSound) AccessibilityHelper.playErrorAlertSound(context)
                 AccessibilityHelper.announce(view, state.message)
             }
             else -> {}
@@ -844,6 +845,9 @@ fun DownloaderContent(
         LaunchedEffect(playerState.errorAnnouncement) {
             val msg = playerState.errorAnnouncement
             if (!msg.isNullOrBlank()) {
+                if (viewModel.prefs.isCompletionSoundEnabled.value && !msg.startsWith("Simultane Türkçe dublaj başladı")) {
+                    AccessibilityHelper.playErrorAlertSound(context)
+                }
                 AccessibilityHelper.announce(view, msg)
                 InAppPlayerManager.clearErrorAnnouncement()
             }

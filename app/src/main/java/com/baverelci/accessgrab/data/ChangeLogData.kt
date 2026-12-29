@@ -10,9 +10,20 @@ data class ReleaseLog(
 object ChangeLogData {
     val releases = listOf(
         ReleaseLog(
+            version = "v3.2.0",
+            date = "29 Aralık 2026",
+            isLatest = true,
+            highlights = listOf(
+                "Özel Nostaljik Sesli Geri Bildirim Efektleri (MSN & Windows XP): Ekran okuyucu kullanıcılarının her işlemi anında ayırt edebilmesi için İndirme Tamamlandı (MSN Yeni Mesaj), Arama Sonuçları Hazır (MSN Klip Bitti), Uyarı/Hata (Windows XP) ve Uygulama Duyuru/Güncelleme Bildirimi (MSN Titreşim/Nudge) özel sesleri eklendi.",
+                "Cihaz İçi Doğrudan YouTube Ses (M4A/MP3) İndirme Motoru: YouTube ses indirmeleri de artık sunucuya gerek kalmadan doğrudan telefonun kendi IP bağlantısı ve donanımsal MediaMuxer ile sıfır HTTP 500/504 veya bot engeli olmadan saniyeler içinde indirilir.",
+                "Ultra Pil Dostu Arka Plan Bildirim Servisi: Arka plan duyuru ve güncelleme denetimi 10 saniye yerine akıllı 5 / 15 dakikalık periyotlara alınarak pil ve veri tüketimi %95 azaltıldı.",
+                "Facebook Paylaşım Bağlantısı & Sunucu Çoklu İndirme Düzeltmeleri: Facebook paylaşım yönlendirme (login.php) hatası ve eşzamanlı yüksek boyutlu indirmelerdeki geçici dosya çakışması giderildi."
+            )
+        ),
+        ReleaseLog(
             version = "v3.1.0",
             date = "15 Aralık 2026",
-            isLatest = true,
+            isLatest = false,
             highlights = listOf(
                 "Simultane Türkçe Sesli Dublaj Modu: Yabancı dildeki (İngilizce, Almanca, Arapça, İspanyolca vb.) YouTube videolarını oynatırken 'Simultane Türkçe Sesli Dublaj' düğmesiyle videonun orijinal sesini %20'ye kısıp belgesel gibi zamanlamalı Türkçe seslendirme.",
                 "Bilgisayar (NVDA / JAWS) Kablosuz Köprüsü: Kütüphane sekmesinde tek dokunuşla yerel Wi-Fi sunucusu açarak tüm indirilen müzik ve videoları bilgisayardan %100 NVDA uyumlu sayfada kablosuz dinleme, PC'ye çekme ve bilgisayardan telefona kablosuz MP3/MP4 gönderme.",

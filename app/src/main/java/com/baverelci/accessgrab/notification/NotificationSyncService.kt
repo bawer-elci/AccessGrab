@@ -44,7 +44,7 @@ class NotificationSyncService : Service() {
         if (pollingJob?.isActive != true) {
             startSmartPolling()
         }
-        scheduleRestartAlarm(applicationContext, 45_000L)
+        scheduleRestartAlarm(applicationContext, 15 * 60_000L)
         return START_STICKY
     }
 
@@ -101,14 +101,14 @@ class NotificationSyncService : Service() {
                                 acquire(2_500L)
                             }
                         }
-                        val shouldCheckVersion = (tickCount % 3 == 0)
+                        val shouldCheckVersion = (tickCount % 2 == 0)
                         BackgroundSyncReceiver.checkServerNotifications(
                             context = applicationContext,
                             checkVersion = shouldCheckVersion
                         )
                         tickCount++
-                        if (tickCount % 4 == 0) {
-                            scheduleRestartAlarm(applicationContext, 45_000L)
+                        if (tickCount % 2 == 0) {
+                            scheduleRestartAlarm(applicationContext, 15 * 60_000L)
                         }
                     } catch (_: Exception) {
                     } finally {
@@ -120,20 +120,20 @@ class NotificationSyncService : Service() {
                     }
                 }
 
-                // Akıllı bekleme süresi: Ekran açıkken 10 sn, ekran kilitliyken 22 sn (minimum pil tüketimi)
-                val sleepDurationMs = if (isScreenOn) 10_000L else 22_000L
+                // Akıllı pil dostu bekleme süresi: Ekran açıkken 5 dk, ekran kilitliyken 15 dk
+                val sleepDurationMs = if (isScreenOn) 5 * 60_000L else 15 * 60_000L
                 delay(sleepDurationMs)
             }
         }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        scheduleRestartAlarm(applicationContext, 8_000L)
+        scheduleRestartAlarm(applicationContext, 5 * 60_000L)
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        scheduleRestartAlarm(applicationContext, 8_000L)
+        scheduleRestartAlarm(applicationContext, 5 * 60_000L)
         serviceScope.cancel()
         super.onDestroy()
     }

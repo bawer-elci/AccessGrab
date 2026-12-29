@@ -6,13 +6,24 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.View
+import androidx.annotation.RawRes
 import com.baverelci.accessgrab.R
+import com.baverelci.accessgrab.data.PreferencesManager
 
 object AccessibilityHelper {
+
+    private var activeSfxPlayer: MediaPlayer? = null
+    @Volatile
+    private var lastErrorSfxAtMs: Long = 0L
+    @Volatile
+    private var lastSearchSfxAtMs: Long = 0L
+    @Volatile
+    private var lastDownloadSfxAtMs: Long = 0L
 
     /**
      * TalkBack veya ekran okuyucuya doğrudan yüksek öncelikli sesli duyuru gönderir.
@@ -38,42 +49,84 @@ object AccessibilityHelper {
     }
 
     /**
-     * Hata durumunda iki kısa uyarı titreşimi üretir.
+     * Hata durumunda iki kısa uyarı titreşimi üretir ve ses efektleri açıksa uyarı sesini tetikler.
      */
     fun vibrateError(context: Context) {
         try {
-            val vibrator = getVibrator(context) ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val timings = longArrayOf(0, 80, 80, 120)
-                val amplitudes = intArrayOf(0, 200, 0, 200)
-                val effect = VibrationEffect.createWaveform(timings, amplitudes, -1)
-                vibrator.vibrate(effect)
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(longArrayOf(0, 80, 80, 120), -1)
+            val vibrator = getVibrator(context)
+            if (vibrator != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val timings = longArrayOf(0, 80, 80, 120)
+                    val amplitudes = intArrayOf(0, 200, 0, 200)
+                    val effect = VibrationEffect.createWaveform(timings, amplitudes, -1)
+                    vibrator.vibrate(effect)
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(longArrayOf(0, 80, 80, 120), -1)
+                }
+            }
+        } catch (_: Exception) {}
+
+        try {
+            if (PreferencesManager(context.applicationContext).isCompletionSoundEnabled.value) {
+                playErrorAlertSound(context)
             }
         } catch (_: Exception) {}
     }
 
     /**
-     * İndirme tamamlandığında uzaktan da duyulabilen hoş ve kısa bir onay sesi çalar.
+     * 1) İndirme Tamamlandı Sesi (MSN New Message):
      */
-    fun playCompletionSound() {
-        try {
-            val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
-            toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 260)
-        } catch (_: Exception) {}
+    fun playDownloadCompleteSound(context: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDownloadSfxAtMs < 450L) return
+        lastDownloadSfxAtMs = now
+        playRawSfx(context, R.raw.sfx_download_complete, fallbackTone = ToneGenerator.TONE_PROP_ACK)
     }
 
-    private var activeChimePlayer: MediaPlayer? = null
+    /**
+     * Geriye dönük uyumluluk: Context ile indirme sesini çalar.
+     */
+    fun playCompletionSound(context: Context) {
+        playDownloadCompleteSound(context)
+    }
 
     /**
-     * Duyuru ve yeni güncelleme bildirimlerinde özel bestelenmiş kristal melodi (accessgrab_chime.wav) çalar.
+     * 2) Arama Sonucu Geldi Sesi (MSN Video Clip Finished):
+     */
+    fun playSearchResultSound(context: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSearchSfxAtMs < 450L) return
+        lastSearchSfxAtMs = now
+        playRawSfx(context, R.raw.sfx_search_ready, fallbackTone = ToneGenerator.TONE_PROP_BEEP)
+    }
+
+    /**
+     * 3) Uyarı ve Hata Sesi (Windows XP Print Complete):
+     */
+    fun playErrorAlertSound(context: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastErrorSfxAtMs < 500L) return
+        lastErrorSfxAtMs = now
+        playRawSfx(context, R.raw.sfx_error_alert, fallbackTone = ToneGenerator.TONE_PROP_NACK)
+    }
+
+    /**
+     * 4) Uygulama Bildirim, Duyuru ve Güncelleme Sesi (MSN Nudge):
      */
     fun playCustomNotificationChime(context: Context) {
         vibrateSuccess(context)
+        playRawSfx(context, R.raw.sfx_app_notification, fallbackTone = ToneGenerator.TONE_PROP_BEEP2)
+    }
+
+    fun playUpdateMelody(context: Context) {
+        playCustomNotificationChime(context)
+    }
+
+    @Synchronized
+    private fun playRawSfx(context: Context, @RawRes rawResId: Int, fallbackTone: Int) {
         try {
-            activeChimePlayer?.let { old ->
+            activeSfxPlayer?.let { old ->
                 try {
                     if (old.isPlaying) old.stop()
                 } catch (_: Exception) {}
@@ -81,11 +134,11 @@ object AccessibilityHelper {
                     old.release()
                 } catch (_: Exception) {}
             }
-            activeChimePlayer = null
+            activeSfxPlayer = null
 
-            val afd = context.applicationContext.resources.openRawResourceFd(R.raw.accessgrab_chime) ?: return
+            val afd = context.applicationContext.resources.openRawResourceFd(rawResId) ?: return
             val mp = MediaPlayer()
-            activeChimePlayer = mp
+            activeSfxPlayer = mp
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -96,11 +149,15 @@ object AccessibilityHelper {
             afd.close()
             mp.setOnCompletionListener { player ->
                 try { player.release() } catch (_: Exception) {}
-                if (activeChimePlayer === player) activeChimePlayer = null
+                synchronized(this) {
+                    if (activeSfxPlayer === player) activeSfxPlayer = null
+                }
             }
             mp.setOnErrorListener { player, _, _ ->
                 try { player.release() } catch (_: Exception) {}
-                if (activeChimePlayer === player) activeChimePlayer = null
+                synchronized(this) {
+                    if (activeSfxPlayer === player) activeSfxPlayer = null
+                }
                 true
             }
             mp.prepare()
@@ -109,16 +166,9 @@ object AccessibilityHelper {
         } catch (_: Exception) {}
 
         try {
-            val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90)
-            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 320)
+            val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            toneGen.startTone(fallbackTone, 280)
         } catch (_: Exception) {}
-    }
-
-    /**
-     * Yeni bir güncelleme çıktığında hoş bir melodi/tonlama ile sesli uyarı verir.
-     */
-    fun playUpdateMelody(context: Context) {
-        playCustomNotificationChime(context)
     }
 
     private fun getVibrator(context: Context): Vibrator? {

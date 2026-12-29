@@ -689,29 +689,29 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // İndirme Tamamlandığında Özel Onay Sesi Anahtarı
+                // Özel Ses Efektleri (İndirme, Arama Sonucu ve Uyarı Sesleri) Anahtarı
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics(mergeDescendants = true) {
-                            this.contentDescription = "İndirme Tamamlanma Sesi anahtarı, şu an ${if (isCompletionSound) "açık" else "kapalı"}. Çift dokunarak değiştirebilirsiniz."
+                            this.contentDescription = "Uygulama Ses Efektleri anahtarı, şu an ${if (isCompletionSound) "açık" else "kapalı"}. İndirme bittiğinde, arama sonuçları geldiğinde ve uyarı durumlarında özel ses çalar. Çift dokunarak değiştirebilirsiniz."
                         }
                         .clickable {
                             val newVal = !isCompletionSound
                             prefs.setCompletionSoundEnabled(newVal)
-                            if (newVal) AccessibilityHelper.playCompletionSound()
+                            if (newVal) AccessibilityHelper.playDownloadCompleteSound(context)
                         },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "İndirme Tamamlanma Sesi",
+                            text = "Uygulama Ses Efektleri (İndirme, Arama ve Uyarı)",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "İndirme bittiğinde uzaktan da duyulabilen kısa onay sesi çal",
+                            text = "İndirme bittiğinde, arama sonuçları geldiğinde ve uyarılarda özel MSN / XP sesleri çal",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                         )
@@ -720,7 +720,7 @@ fun SettingsScreen(
                         checked = isCompletionSound,
                         onCheckedChange = {
                             prefs.setCompletionSoundEnabled(it)
-                            if (it) AccessibilityHelper.playCompletionSound()
+                            if (it) AccessibilityHelper.playDownloadCompleteSound(context)
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = MaterialTheme.colorScheme.primary,

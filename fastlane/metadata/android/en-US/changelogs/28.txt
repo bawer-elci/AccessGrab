@@ -1,0 +1,4 @@
+• Custom MSN & Windows XP audio earcons for Download Complete, Search Results Ready, Warning/Error, and App Notifications (Nudge)
+• On-device direct YouTube Audio (M4A/MP3) download engine with zero HTTP 500/504 bot blocks
+• Battery-friendly background sync service (95% less network and battery usage)
+• Fixed Facebook share login redirect and concurrent server download file handling

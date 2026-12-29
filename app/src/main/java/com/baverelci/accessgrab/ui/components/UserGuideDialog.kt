@@ -41,7 +41,7 @@ fun UserGuideDialog(
         "5. Bas Güçlendirici, Tekrarla, Karışık Çal & Saniye İşaretle" to "Oynatıcıda 'Efekt' butonuyla Güçlü Bas veya Net Konuşma profiline geçebilir, 'Tekrarla' ile tek şarkıyı döngüye alabilir, 'Karışık' ile rastgele çalabilir ve 'Saniyeyi İşaretle' ile uzun kayıtlarda yer imi bırakabilirsiniz.",
         "6. Şarkı Sözleri & Akıllı Kısa Video Özeti" to "Oynatıcıda veya arama sonuçlarının seçenekler menüsünde 'Şarkı Sözleri' ile sözleri okuyup kopyalayabilir, 'Videonun Kısa Özetini Çıkar' ile uzun videoları saniyeler içinde maddeler halinde okuyabilirsiniz.",
         "7. İnternetsiz Sese Dönüştür & Çoklu Seçim (Kütüphane)" to "Kütüphane'de indirdiğiniz bir videonun seçeneklerinden 'İnternetsiz Sese Dönüştür' diyerek internet harcamadan ses dosyasını çıkarabilir, üstteki 'Çoklu Seç' butonuyla birden fazla dosyayı tek seferde paylaşabilirsiniz.",
-        "8. %200 Ses Güçlendirici ve Çift SIM Uyumlu Zil Sesi" to "Oynatıcıdaki '%150 / %200 Ses' butonuyla kısık sesleri güçlendirebilir, 'Bu Saniyeden 30 Sn Zil Sesi Yap' veya Kütüphane seçenekleriyle Samsung, Xiaomi ve tüm çift SIM cihazlarda garantili zil/alarm/bildirim sesi atayabilirsiniz."
+        "8. %200 Ses Güçlendirici, Çift SIM Zil Sesi & Özel Ses Efektleri" to "Oynatıcıdaki '%150 / %200 Ses' butonuyla kısık sesleri güçlendirebilir, çift SIM cihazlarda garantili zil sesi atayabilirsiniz. Ayrıca indirme bittiğinde, arama sonuçları geldiğinde, uyarılarda ve bildirimlerde birbirinden farklı özel ses efektleri (Ayarlar'dan açılıp kapatılabilir) çalar."
     )
 
     AlertDialog(
